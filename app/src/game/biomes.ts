@@ -13,7 +13,7 @@
  */
 import type { BiomeId } from './world';
 
-export type TileFeature = 'none' | 'volcano' | 'peak' | 'crater' | 'pond';
+export type TileFeature = 'none' | 'volcano' | 'peak' | 'crater' | 'pond' | 'lake';
 
 export interface PropRule {
   /** prefab id (see app/public/models/prefabs.json) */
@@ -111,16 +111,19 @@ export const BIOMES: Record<BiomeId, BiomeDef> = {
     map: { low: 0xa8ce93, high: 0xe0edc4, shore: '#f3ecdc' },
     blurb: '缓坡草地，零星的平顶伞树和成片野花，适合放风筝的开阔地。',
     props: [
-      R('cc0_maple_a', 6, { minH: 1.5, maxSlope: 0.3, spacing: 8 }),
+      R('cc0_maple_a', 5, { minH: 1.5, maxSlope: 0.3, spacing: 8 }),
+      R('cc0_maple_b', 3, { minH: 1.5, maxSlope: 0.32, spacing: 7 }),
+      R('cc0_ginkgo_a', 3, { minH: 1.5, maxSlope: 0.3, spacing: 8 }),
+      R('cc0_cherry', 2, { minH: 1.5, maxSlope: 0.28, spacing: 9 }),
       R('cc0_bush_a', 9, { minH: 1.3, spacing: 2.4 }),
       R('cc0_bush_b', 6, { minH: 1.3, spacing: 2.4 }),
-      R('cc0_grass_a', 260, { minH: 1.2, maxSlope: 0.7, spacing: 0.9 }),
-      R('cc0_grass_b', 90, { minH: 1.4, maxSlope: 0.6, spacing: 1.1 }),
+      R('cc0_grass_a', 240, { minH: 1.2, maxSlope: 0.7, spacing: 0.9 }),
+      R('cc0_grass_b', 80, { minH: 1.4, maxSlope: 0.6, spacing: 1.1 }),
+      R('cc0_wheat_a', 36, { minH: 1.3, maxSlope: 0.45, spacing: 1.4 }),
       R('cc0_flower_a', 55, { minH: 1.3, maxSlope: 0.4, spacing: 1.4 }),
-      R('cc0_flower_b', 40, { minH: 1.3, maxSlope: 0.4, spacing: 1.4 }),
-      R('cc0_flower_a', 40, { minH: 1.3, maxSlope: 0.4, spacing: 1.4 }),
+      R('cc0_flower_b', 45, { minH: 1.3, maxSlope: 0.4, spacing: 1.4 }),
       R('cc0_boulder_a', 7, { minH: 1.0, maxSlope: 0.9, spacing: 3 }),
-      R('cc0_boulder_a', 12, { minH: 0.8, maxSlope: 0.9, spacing: 1.5 }),
+      R('cc0_boulder_e', 6, { minH: 0.9, maxSlope: 0.9, spacing: 2.5 }),
       R('cc0_rock_arch', 1, { minH: 1.8, maxSlope: 0.22, spacing: 9, landmark: true }),
       R('cc0_deer', 2, { minH: 1.2, maxSlope: 0.3, spacing: 6 }),
       R('cc0_cow', 1, { minH: 1.2, maxSlope: 0.28, spacing: 6 }),
@@ -137,15 +140,18 @@ export const BIOMES: Record<BiomeId, BiomeDef> = {
     map: { low: 0x9cc68a, high: 0xd6e6b8, shore: '#f3ecdc' },
     blurb: '起伏的密林，折伞树、高冠树和开粉花的绯花树混生，林下有蘑菇和倒木。',
     props: [
-      R('cc0_broadleaf_a', 15, { minH: 1.4, maxSlope: 0.42, spacing: 3.6 }),
-      R('cc0_broadleaf_b', 10, { minH: 1.6, maxSlope: 0.4, spacing: 3.6 }),
+      R('cc0_broadleaf_a', 13, { minH: 1.4, maxSlope: 0.42, spacing: 3.6 }),
+      R('cc0_broadleaf_b', 9, { minH: 1.6, maxSlope: 0.4, spacing: 3.6 }),
       R('cc0_broadleaf_c', 4, { minH: 1.5, maxSlope: 0.35, spacing: 4.2 }),
+      R('cc0_birch', 5, { minH: 1.4, maxSlope: 0.38, spacing: 4.0 }),
       R('cc0_bush_c', 8, { minH: 1.3, spacing: 2.2 }),
-      R('cc0_grass_c', 260, { minH: 1.2, maxSlope: 0.7, spacing: 0.9 }),
-      R('cc0_grass_a', 90, { minH: 1.3, maxSlope: 0.6, spacing: 1.0 }),
+      R('cc0_fern_a', 26, { minH: 1.2, maxSlope: 0.55, spacing: 1.5 }),
+      R('cc0_grass_c', 230, { minH: 1.2, maxSlope: 0.7, spacing: 0.9 }),
+      R('cc0_grass_a', 85, { minH: 1.3, maxSlope: 0.6, spacing: 1.0 }),
       R('cc0_mushroom_s', 45, { minH: 1.2, maxSlope: 0.5, spacing: 1.2 }),
       R('cc0_stump', 3, { minH: 1.3, maxSlope: 0.4, spacing: 4 }),
-      R('cc0_log', 4, { minH: 1.2, maxSlope: 0.35, spacing: 4 }),
+      R('cc0_log', 3, { minH: 1.2, maxSlope: 0.35, spacing: 4 }),
+      R('cc0_log_moss', 3, { minH: 1.2, maxSlope: 0.35, spacing: 4 }),
       R('cc0_boulder_c', 7, { minH: 1.0, maxSlope: 0.9, spacing: 3 }),
       R('cc0_boulder_b', 4, { minH: 1.0, maxSlope: 0.9, spacing: 3 }),
       R('cc0_boulder_a', 12, { minH: 0.8, maxSlope: 0.9, spacing: 1.5 }),
@@ -161,13 +167,16 @@ export const BIOMES: Record<BiomeId, BiomeDef> = {
     map: { low: 0xeaf2f8, high: 0xffffff, shore: '#e4edf3' },
     blurb: '刀脊一样的雪峰，成片的霜杉顶着厚雪，冰晶簇从冻土里斜插出来。',
     props: [
-      R('cc0_pine_a', 16, { minH: 1.4, maxSlope: 0.5, spacing: 3.6 }),
-      R('cc0_pine_b', 12, { minH: 1.2, maxSlope: 0.5, spacing: 3.2 }),
+      R('cc0_pine_a', 14, { minH: 1.4, maxSlope: 0.5, spacing: 3.6 }),
+      R('cc0_pine_b', 10, { minH: 1.2, maxSlope: 0.5, spacing: 3.2 }),
+      R('cc0_pine_c', 6, { minH: 1.4, maxSlope: 0.48, spacing: 3.8 }),
       R('cc0_pine_snow', 6, { minH: 1.6, maxSlope: 0.45, spacing: 4 }),
+      R('cc0_broadleaf_snow', 4, { minH: 1.5, maxSlope: 0.42, spacing: 4.5 }),
       R('cc0_dead_snow', 5, { minH: 1.3, maxSlope: 0.45, spacing: 4 }),
       R('cc0_snowrock_a', 12, { minH: 0.9, maxSlope: 0.95, spacing: 3 }),
       R('cc0_boulder_d', 5, { minH: 0.9, maxSlope: 0.95, spacing: 3 }),
       R('cc0_crystal_a', 6, { minH: 1.2, maxSlope: 0.6, spacing: 4 }),
+      R('cc0_crystal_d', 4, { minH: 1.2, maxSlope: 0.6, spacing: 4.5 }),
       R('cc0_boulder_a', 6, { minH: 0.8, maxSlope: 0.9, spacing: 1.6 }),
       R('cc0_crystal_e', 1, { minH: 2.0, maxSlope: 0.25, spacing: 9, landmark: true }),
       R('cc0_fox', 2, { minH: 1.2, maxSlope: 0.4, spacing: 6 }),
@@ -198,15 +207,18 @@ export const BIOMES: Record<BiomeId, BiomeDef> = {
     map: { low: 0x93a568, high: 0xb1bd86, shore: '#cfc49a' },
     blurb: '比水面高不了多少的洼地，到处是水洼和芦苇，垂枝沼柳和发光的灯菌长在泥里。',
     props: [
-      R('cc0_willow_a', 12, { minH: 0.7, maxSlope: 0.35, spacing: 4.6 }),
+      R('cc0_willow_a', 10, { minH: 0.7, maxSlope: 0.35, spacing: 4.6 }),
+      R('cc0_willow_b', 5, { minH: 0.6, maxSlope: 0.35, spacing: 4.2 }),
       R('swamp_mushroom_a', 7, { minH: 0.6, maxSlope: 0.4, spacing: 4 }),
       R('swamp_mushroom_b', 24, { minH: 0.5, maxSlope: 0.5, spacing: 2.2 }),
-      R('cc0_reed_a', 150, { minH: -0.1, maxH: 1.2, maxSlope: 0.5, spacing: 0.8 }),
-      R('cc0_lilypad_a', 40, { minH: -1.4, maxH: -0.12, spacing: 1.0, water: true }),
+      R('cc0_reed_a', 130, { minH: -0.1, maxH: 1.2, maxSlope: 0.5, spacing: 0.8 }),
+      R('cc0_rice', 35, { minH: 0.0, maxH: 0.9, maxSlope: 0.45, spacing: 1.1 }),
+      R('cc0_lilypad_a', 32, { minH: -1.4, maxH: -0.12, spacing: 1.0, water: true }),
+      R('cc0_lotus', 16, { minH: -1.4, maxH: -0.12, spacing: 1.3, water: true }),
       R('cc0_dead_c', 6, { minH: 0.5, maxSlope: 0.4, spacing: 4 }),
       R('cc0_mossrock_a', 9, { minH: 0.2, maxSlope: 0.9, spacing: 3 }),
-      R('cc0_log', 4, { minH: 0.5, maxSlope: 0.35, spacing: 4 }),
-      R('cc0_grass_b', 90, { minH: 0.4, maxSlope: 0.6, spacing: 1.1 }),
+      R('cc0_log_moss', 4, { minH: 0.5, maxSlope: 0.35, spacing: 4 }),
+      R('cc0_grass_b', 80, { minH: 0.4, maxSlope: 0.6, spacing: 1.1 }),
       R('cc0_giant_mushroom_a', 1, { minH: 0.6, maxSlope: 0.22, spacing: 10, landmark: true }),
       R('cc0_frog', 6, { minH: 0.3, maxSlope: 0.5, spacing: 4.5 }),
     ],
@@ -219,6 +231,7 @@ export const BIOMES: Record<BiomeId, BiomeDef> = {
     blurb: '黑沙海岸背后的熄火山，玄武岩柱和黑曜石尖晶之间立着焦木，喷口还透着熔光。',
     props: [
       R('cc0_crystal_c', 9, { minH: 1.0, maxSlope: 0.7, spacing: 4 }),
+      R('cc0_mineral', 7, { minH: 0.9, maxSlope: 0.85, spacing: 3.4 }),
       R('cc0_standing_a', 7, { minH: 1.0, maxSlope: 0.7, spacing: 5 }),
       R('cc0_dead_a', 10, { minH: 1.0, maxSlope: 0.5, spacing: 4.5 }),
       R('cc0_standing_b', 16, { minH: 0.9, maxSlope: 0.95, spacing: 3 }),
@@ -354,9 +367,9 @@ export const BIOMES: Record<BiomeId, BiomeDef> = {
     blurb: '几乎全是水的浅潟湖，只剩几道沙洲和小岛，五彩的珊瑚长在清澈的浅水里。',
     props: [
       R('palm_a', 3, { minH: 1.0, maxH: 4.0, maxSlope: 0.3, spacing: 6 }),
-      R('coral_branch', 36, { minH: -1.2, maxH: 0.7, maxSlope: 0.6, spacing: 1.3 }),
-      R('coral_brain', 18, { minH: -1.2, maxH: 0.7, maxSlope: 0.6, spacing: 1.6 }),
-      R('coral_fan', 18, { minH: -1.0, maxH: 0.7, maxSlope: 0.6, spacing: 1.6 }),
+      R('coral_branch', 36, { minH: -6.5, maxH: -1.85, maxSlope: 0.6, spacing: 1.5 }),
+      R('coral_brain', 18, { minH: -6.5, maxH: -1.35, maxSlope: 0.6, spacing: 1.7 }),
+      R('coral_fan', 18, { minH: -6.2, maxH: -1.85, maxSlope: 0.6, spacing: 1.7 }),
       R('beach_starfish', 20, { minH: 0.25, maxH: 1.4, maxSlope: 0.3, spacing: 1.8 }),
       R('cc0_log_long', 3, { minH: 0.4, maxH: 2.0, maxSlope: 0.4, spacing: 5 }),
       R('landmark_ribs', 1, { minH: 0.8, maxSlope: 0.22, spacing: 9, landmark: true }),
@@ -405,22 +418,27 @@ const arid = (w: BiomeWeights) => 1 - w.desert;
  */
 export const SPECIES: SpeciesRule[] = [
   // — temperate broadleaf forest
-  S('cc0_broadleaf_a', 15, (w) => w.forest * 0.9 + w.swamp * 0.1, { minH: 1.4, maxSlope: 0.42, spacing: 3.6 }),
-  S('cc0_broadleaf_b', 10, (w) => w.forest * 0.9 + w.swamp * 0.08, { minH: 1.6, maxSlope: 0.4, spacing: 3.6 }),
+  S('cc0_broadleaf_a', 13, (w) => w.forest * 0.9 + w.swamp * 0.1, { minH: 1.4, maxSlope: 0.42, spacing: 3.6 }),
+  S('cc0_broadleaf_b', 9, (w) => w.forest * 0.9 + w.swamp * 0.08, { minH: 1.6, maxSlope: 0.4, spacing: 3.6 }),
   S('cc0_broadleaf_c', 4, (w) => w.forest * 0.8 + w.meadow * 0.06, { minH: 1.5, maxSlope: 0.35, spacing: 4.2 }),
+  S('cc0_birch', 5, (w) => w.forest * 0.65 + w.meadow * 0.35, { minH: 1.4, maxSlope: 0.38, spacing: 4.2 }),
   S('cc0_stump', 3, (w) => w.forest, { minH: 1.3, maxSlope: 0.4, spacing: 4 }),
-  S('cc0_log', 4, (w) => w.forest + w.swamp * 0.5, { minH: 0.6, maxSlope: 0.35, spacing: 4 }),
-  S('cc0_mushroom_m', 45, (w) => w.forest * 0.9 + w.swamp * 0.6, { minH: 0.5, maxSlope: 0.5, spacing: 1.2 }),
+  S('cc0_log', 3, (w) => w.forest + w.swamp * 0.4, { minH: 0.6, maxSlope: 0.35, spacing: 4 }),
+  S('cc0_log_moss', 3, (w) => w.forest * 0.8 + w.swamp * 0.7 + w.jungle * 0.6, { minH: 0.6, maxSlope: 0.35, spacing: 4 }),
+  S('cc0_mushroom_m', 42, (w) => w.forest * 0.9 + w.swamp * 0.6, { minH: 0.5, maxSlope: 0.5, spacing: 1.2 }),
 
-  // — grassland: scattered umbrella trees, bushes, drifts of grass and flowers
-  S('cc0_maple_a', 6, (w) => w.meadow * 0.9 + w.forest * 0.08, { minH: 1.5, maxSlope: 0.3, spacing: 8 }),
+  // — grassland: scattered maple/ginkgo/cherry trees, bushes, drifts of grass, wheat and flowers
+  S('cc0_maple_a', 5, (w) => w.meadow * 0.9 + w.forest * 0.08, { minH: 1.5, maxSlope: 0.3, spacing: 8 }),
+  S('cc0_maple_b', 3, (w) => w.meadow * 0.8, { minH: 1.5, maxSlope: 0.32, spacing: 7 }),
+  S('cc0_ginkgo_a', 3, (w) => w.meadow * 0.75 + w.forest * 0.12, { minH: 1.5, maxSlope: 0.3, spacing: 8 }),
+  S('cc0_cherry', 2, (w) => w.meadow * 0.7, { minH: 1.5, maxSlope: 0.28, spacing: 9 }),
   S('cc0_bush_berries', 6, (w) => w.meadow, { minH: 1.3, spacing: 2.4 }),
   S('cc0_bush_b', 8, (w) => w.meadow * 0.8 + w.forest * 0.35 + w.swamp * 0.2, { minH: 1.3, spacing: 2.2 }),
-  S('cc0_grass_a', 300, (w) => (w.meadow + w.forest * 0.85 + w.swamp * 0.5) * frost(w) * 0.95 + 0.04, { minH: 0.8, maxSlope: 0.7, spacing: 0.9, cluster: -0.25 }),
-  S('cc0_grass_a', 110, (w) => (w.meadow * 0.9 + w.forest * 0.45 + w.swamp * 0.5) * frost(w) * 0.95, { minH: 0.6, maxSlope: 0.6, spacing: 1.0 }),
+  S('cc0_grass_a', 260, (w) => (w.meadow + w.forest * 0.85 + w.swamp * 0.5) * frost(w) * 0.95 + 0.04, { minH: 0.8, maxSlope: 0.7, spacing: 0.9, cluster: -0.25 }),
+  S('cc0_grass_b', 95, (w) => (w.meadow * 0.9 + w.forest * 0.45 + w.swamp * 0.5) * frost(w) * 0.95, { minH: 0.6, maxSlope: 0.6, spacing: 1.0 }),
+  S('cc0_wheat_a', 36, (w) => w.meadow * 0.85 * arid(w) * frost(w), { minH: 1.2, maxSlope: 0.45, spacing: 1.4 }),
   S('cc0_flower_b', 55, (w) => (w.meadow * 0.9 + w.forest * 0.3) * arid(w) * frost(w), { minH: 1.1, maxSlope: 0.4, spacing: 1.4 }),
-  S('cc0_flower_a', 45, (w) => (w.meadow * 0.8 + w.forest * 0.3) * arid(w) * frost(w), { minH: 1.1, maxSlope: 0.4, spacing: 1.4 }),
-  S('cc0_flower_b', 45, (w) => (w.meadow * 0.75 + w.forest * 0.25) * arid(w) * frost(w), { minH: 1.1, maxSlope: 0.4, spacing: 1.4 }),
+  S('cc0_flower_a', 55, (w) => (w.meadow * 0.8 + w.forest * 0.3) * arid(w) * frost(w), { minH: 1.1, maxSlope: 0.4, spacing: 1.4 }),
 
   // — stones turn up everywhere; slabs like dry ground
   S('cc0_mossrock_a', 7, () => 0.8, { minH: 0.8, maxSlope: 0.95, spacing: 3 }),
@@ -429,12 +447,15 @@ export const SPECIES: SpeciesRule[] = [
   S('cc0_painted_rock', 3, (w) => 0.15 + w.desert * 0.85, { minH: 0.8, maxSlope: 0.9, spacing: 4 }),
 
   // — the cold: pines take over from broadleaf trees, then only snow and ice remain
-  S('cc0_pine_a', 16, (w) => w.taiga, { minH: 1.4, maxSlope: 0.5, spacing: 3.6 }),
-  S('cc0_pine_b', 12, (w) => w.taiga * 0.9, { minH: 1.2, maxSlope: 0.5, spacing: 3.2 }),
+  S('cc0_pine_a', 14, (w) => w.taiga, { minH: 1.4, maxSlope: 0.5, spacing: 3.6 }),
+  S('cc0_pine_b', 10, (w) => w.taiga * 0.9, { minH: 1.2, maxSlope: 0.5, spacing: 3.2 }),
+  S('cc0_pine_c', 6, (w) => w.taiga * 0.85, { minH: 1.4, maxSlope: 0.48, spacing: 3.8 }),
   S('cc0_pine_snow', 6, (w) => w.taiga * 0.7, { minH: 1.6, maxSlope: 0.45, spacing: 4 }),
+  S('cc0_broadleaf_snow', 4, (w) => w.snow * 0.65 + w.taiga * 0.35, { minH: 1.4, maxSlope: 0.45, spacing: 4.5 }),
   S('cc0_dead_snow', 5, (_w, temp) => ss(0.32, 0.16, temp), { minH: 1.3, maxSlope: 0.45, spacing: 4 }),
   S('cc0_snowrock_b', 12, (w) => w.snow, { minH: 0.9, maxSlope: 0.95, spacing: 3 }),
   S('cc0_crystal_b', 6, (w) => w.snow * (1 - w.taiga * 0.4), { minH: 1.2, maxSlope: 0.6, spacing: 4 }),
+  S('cc0_crystal_d', 4, (w) => w.snow * 0.8 + w.glacier * 0.4, { minH: 1.2, maxSlope: 0.6, spacing: 4.5 }),
 
   // — the dry side: cactus, thorn scrub, mesas
   S('desert_cactus_a', 7, (w) => w.desert, { minH: 1.4, maxSlope: 0.45, spacing: 5 }),
@@ -444,40 +465,52 @@ export const SPECIES: SpeciesRule[] = [
   S('desert_mesa', 3, (w) => w.desert, { minH: 1.4, maxSlope: 0.5, spacing: 8 }),
   S('cc0_standing_c', 10, (w) => w.desert, { minH: 1.0, maxSlope: 0.9, spacing: 3 }),
 
-  // — warm wet lowland: willows, glowing mushrooms, reeds and lilies
-  S('cc0_willow_a', 12, (w) => w.swamp, { minH: 0.7, maxSlope: 0.35, spacing: 4.6 }),
+  // — warm wet lowland: willows, glowing mushrooms, reeds, lotus and lilies
+  S('cc0_willow_a', 10, (w) => w.swamp, { minH: 0.7, maxSlope: 0.35, spacing: 4.6 }),
+  S('cc0_willow_b', 5, (w) => w.swamp * 0.9, { minH: 0.6, maxSlope: 0.35, spacing: 4.2 }),
   S('swamp_mushroom_a', 7, (w) => w.swamp, { minH: 0.6, maxSlope: 0.4, spacing: 4 }),
   S('swamp_mushroom_b', 24, (w) => w.swamp, { minH: 0.5, maxSlope: 0.5, spacing: 2.2 }),
-  S('cc0_reed_b', 150, (w) => w.swamp + w.forest * 0.06 + w.meadow * 0.03, { minH: -0.1, maxH: 1.2, maxSlope: 0.5, spacing: 0.8 }),
-  S('cc0_lilypad_b', 40, (w) => w.swamp, { minH: -1.4, maxH: -0.12, spacing: 1.0, water: true }),
+  S('cc0_reed_b', 130, (w) => w.swamp + w.forest * 0.06 + w.meadow * 0.03, { minH: -0.1, maxH: 1.2, maxSlope: 0.5, spacing: 0.8 }),
+  S('cc0_rice', 35, (w) => w.swamp * 0.9, { minH: 0.0, maxH: 0.9, maxSlope: 0.45, spacing: 1.1 }),
+  S('cc0_lilypad_b', 32, (w) => w.swamp, { minH: -1.4, maxH: -0.12, spacing: 1.0, water: true }),
+  S('cc0_lotus', 16, (w) => w.swamp, { minH: -1.4, maxH: -0.12, spacing: 1.3, water: true }),
   S('cc0_dead_c', 6, (w) => w.swamp, { minH: 0.5, maxSlope: 0.4, spacing: 4 }),
   S('cc0_mossrock_b', 9, (w) => w.swamp, { minH: 0.2, maxSlope: 0.9, spacing: 3 }),
 
   // — volcanic ground
   S('cc0_crystal_b', 9, (w) => w.volcanic, { minH: 1.0, maxSlope: 0.7, spacing: 4 }),
+  S('cc0_mineral', 7, (w) => w.volcanic * 0.9, { minH: 0.9, maxSlope: 0.85, spacing: 3.4 }),
   S('cc0_cliff_b', 7, (w) => w.volcanic, { minH: 1.0, maxSlope: 0.7, spacing: 5 }),
   S('cc0_dead_a', 10, (w) => w.volcanic, { minH: 1.0, maxSlope: 0.5, spacing: 4.5 }),
-  S('cc0_cliff_b', 16, (w) => w.volcanic, { minH: 0.7, maxSlope: 0.95, spacing: 3 }),
+  S('cc0_standing_b', 14, (w) => w.volcanic, { minH: 0.7, maxSlope: 0.95, spacing: 3 }),
 
   // — warm shores and the shallow sea
   S('palm_a', 8, (_w, temp) => warm(temp), { minH: 1.0, maxH: 4.5, maxSlope: 0.3, spacing: 5.5 }),
   S('palm_b', 6, (_w, temp) => warm(temp), { minH: 1.0, maxH: 4.5, maxSlope: 0.3, spacing: 5 }),
   S('cc0_log_long', 5, () => 1, { minH: 0.4, maxH: 2.4, maxSlope: 0.4, spacing: 4 }),
   S('beach_starfish', 30, (_w, temp) => warm(temp), { minH: 0.25, maxH: 1.6, maxSlope: 0.3, spacing: 1.6 }),
-  // coral only ever grows under water, on the shallow floor
-  S('coral_branch', 36, (_w, temp) => warm(temp), { minH: -1.8, maxH: -0.08, maxSlope: 0.6, spacing: 1.3 }),
-  S('coral_brain', 18, (_w, temp) => warm(temp), { minH: -1.8, maxH: -0.08, maxSlope: 0.6, spacing: 1.6 }),
-  S('coral_fan', 18, (_w, temp) => warm(temp), { minH: -1.6, maxH: -0.08, maxSlope: 0.6, spacing: 1.6 }),
+  // — rich underwater seabed world: coral gardens, swaying kelp/reeds, starfish, reef boulders, deep prism crystals & sunken arches
+  S('coral_branch', 44, (_w, temp) => 0.45 + warm(temp) * 0.55, { minH: -8.5, maxH: -1.85, maxSlope: 0.65, spacing: 1.6 }),
+  S('coral_brain', 26, (_w, temp) => 0.45 + warm(temp) * 0.55, { minH: -8.5, maxH: -1.35, maxSlope: 0.65, spacing: 1.8 }),
+  S('coral_fan', 28, (_w, temp) => 0.45 + warm(temp) * 0.55, { minH: -8.2, maxH: -1.85, maxSlope: 0.65, spacing: 1.7 }),
+  S('beach_starfish', 28, () => 0.9, { minH: -5.2, maxH: -0.15, maxSlope: 0.4, spacing: 1.7 }),
+  S('cc0_reed_a', 54, () => 0.85, { minH: -8.8, maxH: -0.65, maxSlope: 0.55, spacing: 1.2 }),
+  S('cc0_reed_b', 42, () => 0.8, { minH: -8.8, maxH: -0.9, maxSlope: 0.55, spacing: 1.3 }),
+  S('cc0_boulder_a', 14, () => 0.9, { minH: -9.5, maxH: -0.7, maxSlope: 0.9, spacing: 2.8 }),
+  S('cc0_boulder_e', 10, () => 0.85, { minH: -9.5, maxH: -1.2, maxSlope: 0.9, spacing: 3.4 }),
+  S('cc0_crystal_a', 8, () => 0.8, { minH: -9.5, maxH: -2.8, maxSlope: 0.75, spacing: 4.5 }),
+  S('cc0_crystal_f', 8, () => 0.75, { minH: -9.5, maxH: -3.2, maxSlope: 0.75, spacing: 4.5 }),
+  S('cc0_rock_arch', 1, () => 0.7, { minH: -8.5, maxH: -2.2, maxSlope: 0.4, spacing: 14, landmark: true }),
 
-  // — wildlife. Sparse by design: an animal should be an encounter, not a herd.
+  // — wildlife. Naturally lively encounters across every biome: grazing, running, and napping.
   //   The niche weight is what confines each species to its biome.
-  S('cc0_deer', 2, (w) => w.meadow * 0.7 + w.forest * 0.6, { minH: 1.2, maxSlope: 0.35, spacing: 4 }),
-  S('cc0_cow', 1, (w) => w.meadow * 0.8, { minH: 1.2, maxSlope: 0.3, spacing: 4 }),
-  S('cc0_chicken', 3, (w, temp) => w.meadow * 0.7 + warm(temp) * 0.3, { minH: 1.0, maxH: 4.5, maxSlope: 0.35, spacing: 4 }),
-  S('cc0_hedgehog', 3, (w) => w.forest * 0.7 + w.meadow * 0.5, { minH: 1.0, maxSlope: 0.4, spacing: 4 }),
-  S('cc0_fox', 2, (w) => w.taiga * 0.8 + w.snow * 0.5, { minH: 1.1, maxSlope: 0.4, spacing: 4 }),
-  S('cc0_cat', 1, (w, temp) => warm(temp) * 0.6 + w.meadow * 0.3, { minH: 1.0, maxH: 4.0, maxSlope: 0.3, spacing: 4 }),
-  S('cc0_frog', 5, (w) => w.swamp * 0.9, { minH: 0.2, maxSlope: 0.5, spacing: 4 }),
+  S('cc0_deer', 4, (w) => w.meadow * 0.78 + w.forest * 0.65, { minH: 1.1, maxSlope: 0.38, spacing: 3.5 }),
+  S('cc0_cow', 2, (w) => w.meadow * 0.85, { minH: 1.1, maxSlope: 0.34, spacing: 3.8 }),
+  S('cc0_chicken', 5, (w, temp) => w.meadow * 0.8 + warm(temp) * 0.35, { minH: 0.9, maxH: 5.5, maxSlope: 0.38, spacing: 3.2 }),
+  S('cc0_hedgehog', 4, (w) => w.forest * 0.75 + w.meadow * 0.6, { minH: 0.9, maxSlope: 0.42, spacing: 3.2 }),
+  S('cc0_fox', 3, (w) => w.taiga * 0.85 + w.snow * 0.6 + w.forest * 0.25, { minH: 1.0, maxSlope: 0.42, spacing: 3.8 }),
+  S('cc0_cat', 2, (w, temp) => warm(temp) * 0.65 + w.meadow * 0.45, { minH: 0.9, maxH: 5.0, maxSlope: 0.35, spacing: 3.5 }),
+  S('cc0_frog', 6, (w) => w.swamp * 0.95, { minH: 0.2, maxSlope: 0.5, spacing: 3.2 }),
 
   // — jungle: the rainforest undergrowth. Vines hang, ferns layer, the canopy is tall.
   S('cc0_broadleaf_c', 14, (w) => w.jungle * 0.95, { minH: 1.4, maxSlope: 0.45, spacing: 3.2 }),

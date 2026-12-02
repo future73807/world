@@ -1,3 +1,8 @@
+node_modules/
+dist/
+.vite/
+.env
+*.local
 .zcode/*
 *.tsbuildinfo
 
@@ -5,10 +10,10 @@
 runtime/
 # Blender backup files and pipeline markers/logs
 *.blend1
-world/renders/_*
-world_v2/renders/*.log
+terrain/renders/_*
+models/renders/*.log
 # derived input of the Blender terrain export (regenerate: npm run assets:terrain)
-world/terrain/
+terrain/export/
 # Python byte-code of the Blender scripts
 __pycache__/
 

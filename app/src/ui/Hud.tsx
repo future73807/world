@@ -41,15 +41,15 @@ interface HudProps {
 }
 
 /**
- * World-first HUD. Everything here is white: a minimap with a frayed, brush-drawn
- * rim top-left, three
- * icon-pack marks top-right in one shared slot height, a white stamina pill that
- * is also the dash button, and — while a region is being generated — a progress
- * ring pinned to the tile being opened.
+ * World-first HUD:
+ * - Soft-edged circular minimap top-left
+ * - Clean white ornamental action glyphs top-right (M / I / C)
+ * - World-projected stamina ribbon & E open-water creation prompt
  */
 export function Hud({
   minimapSource, exploredSource, fogVersion, px, pz, cameraYaw, stamina, device,
-  hidden, grid, gen, onOpenMap, onOpenHelp, onOpenSettings, onOpenGenerate, onDash, inWater, underwater, onJump, onDive,
+  hidden, grid, gen, onOpenMap, onOpenHelp, onOpenSettings, onOpenGenerate, onDash,
+  inWater, underwater, onJump, onDive,
 }: HudProps) {
   return (
     <div className={`hud ${hidden ? 'hidden' : ''}`}>
@@ -59,7 +59,7 @@ export function Hud({
       <div className="minimap-wrap">
         <div className="orb">
           <Minimap
-            size={272}
+            size={246}
             source={minimapSource}
             explored={exploredSource}
             fogVersion={fogVersion}
@@ -67,6 +67,7 @@ export function Hud({
             pz={pz}
             yaw={cameraYaw}
             grid={grid}
+            paused={!!hidden}
           />
           <div className="orb-glass" />
           <span className="orb-north">N</span>
@@ -89,9 +90,9 @@ export function Hud({
         </button>
       </div>
 
-      <StaminaRibbon stamina={stamina} onDash={onDash} />
+      <StaminaRibbon stamina={stamina} onDash={onDash} paused={!!hidden} />
 
-      {/* touch: no keys to swim with, so the two water actions get buttons of their own */}
+      {/* touch: jump / dive buttons in water */}
       {device === 'touch' && inWater && (
         <div className="swim-btns">
           <button className="swim-btn ctl" onPointerDown={() => onJump?.()} aria-label="跃出水面">
@@ -111,8 +112,9 @@ export function Hud({
           </button>
         </div>
       )}
-      {/* while a region is being made the E prompt rests: the progress card at the bottom carries it */}
-      {(!gen || !gen.active) && <MistMarker onOpen={onOpenGenerate} device={device} />}
+
+      {/* while a region is being made the E prompt rests */}
+      {(!gen || !gen.active) && <MistMarker onOpen={onOpenGenerate} device={device} paused={!!hidden} />}
     </div>
   );
 }
@@ -128,15 +130,11 @@ interface MistPromptState extends HudPoint {
   dist: number;
 }
 
-/**
- * The E prompt sits on the mist edge in world space: the engine projects the
- * point every frame into `__mistIsles.mistPrompt`, and this component paints it
- * at full frame rate without re-rendering React.
- */
-function MistMarker({ onOpen, device }: { onOpen: () => void; device: 'kbm' | 'touch' }) {
+function MistMarker({ onOpen, device, paused }: { onOpen: () => void; device: 'kbm' | 'touch'; paused: boolean }) {
   const ref = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
+    if (paused) return;
     let raf = 0;
     const tick = () => {
       const g = (window as unknown as { __mistIsles?: { mistPrompt: MistPromptState } }).__mistIsles;
@@ -156,25 +154,21 @@ function MistMarker({ onOpen, device }: { onOpen: () => void; device: 'kbm' | 't
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, []);
+  }, [paused]);
 
-  // reference shape: a key cap and the action name, nothing else
   return (
-    <button ref={ref} className="mist-marker ctl" onClick={onOpen} aria-label="开拓迷雾 (E)" title="开拓迷雾 (E)">
+    <button ref={ref} className="mist-marker ctl" onClick={onOpen} aria-label="开拓海域 (E)" title="开拓海域 (E)">
       <span className="mist-key">{device === 'kbm' ? 'E' : '!'}</span>
-      <span className="mist-label">开拓迷雾</span>
+      <span className="mist-label">开拓海域</span>
     </button>
   );
 }
 
-/**
- * Stamina pill above the slime's crown. White, and clickable: the click spends
- * stamina on a short forward dash (see Player.dash).
- */
-function StaminaRibbon({ stamina, onDash }: { stamina: number; onDash: () => void }) {
+function StaminaRibbon({ stamina, onDash, paused }: { stamina: number; onDash: () => void; paused: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const fillRef = useRef<HTMLElement>(null);
   useEffect(() => {
+    if (paused) return;
     let raf = 0;
     const tick = () => {
       const g = (window as unknown as { __mistIsles?: { staminaHud: HudPoint } }).__mistIsles;
@@ -191,7 +185,7 @@ function StaminaRibbon({ stamina, onDash }: { stamina: number; onDash: () => voi
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [stamina]);
+  }, [stamina, paused]);
   return (
     <div
       ref={ref}
@@ -201,8 +195,6 @@ function StaminaRibbon({ stamina, onDash }: { stamina: number; onDash: () => voi
       aria-label="冲刺（点击消耗少量体力）"
       title="点击冲刺"
       onPointerDown={(e) => {
-        // never let the click fall through to the canvas: that would request
-        // pointer lock and eat the press
         e.stopPropagation();
         e.preventDefault();
         onDash();

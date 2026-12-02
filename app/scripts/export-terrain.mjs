@@ -5,8 +5,8 @@
  *
  * Runs the very same world code the browser boots with (bundled with esbuild)
  * and writes, for every terrain chunk the game would take from Blender:
- *   ../world/terrain/birth_chunks.f32   positions, colours and indices (float32)
- *   ../world/terrain/birth_index.json    chunk list + offsets
+ *   ../terrain/export/birth_chunks.f32   positions, colours and indices (float32)
+ *   ../terrain/export/birth_index.json    chunk list + offsets
  * build_terrain.py then builds the Blender project from it, exports birth.glb,
  * and writes the height grid back out of the Blender meshes.
  */
@@ -18,7 +18,7 @@ import fs from 'node:fs';
 const here = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
 const app = path.resolve(here, '..');
 const root = path.resolve(app, '..');
-const outDir = path.resolve(root, 'world', 'terrain');
+const outDir = path.resolve(root, 'terrain', 'export');
 const bundle = path.resolve(root, 'runtime', '.tmp', 'terrain-export.mjs');
 
 fs.mkdirSync(outDir, { recursive: true });

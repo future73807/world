@@ -42,11 +42,11 @@ export class ThirdPersonCamera {
     this.shake = Math.min(1, this.shake + v);
   }
 
+  private readonly baseFov = 52;
   /** sprint affects both FOV and follow distance: this is what "feels fast" */
-  private sprintFov = 0;
+  private sprintFov = 52;
   /** 0..1, set by the engine from the player's sprint blend */
   sprintAmount = 0;
-  private readonly baseFov = 52;
 
   handleLook(dx: number, _dy: number) {
     // horizontal only: the orbit pitch is fixed, so the mouse spins the view a
@@ -127,9 +127,13 @@ export class ThirdPersonCamera {
       // (kept gentle so it never fights a manual look)
     }
 
+    const diving = target.y < -0.65;
+    const wantPitch = diving ? Math.min(this.targetPitch, 0.08) : this.targetPitch;
+    const wantDist = diving ? Math.min(this.targetDistance, 6.2) : this.targetDistance;
+
     this.yaw = damp(this.yaw, this.targetYaw, 13 * this.ease, dt);
-    this.pitch = damp(this.pitch, this.targetPitch, 13 * this.ease, dt);
-    this.distance = damp(this.distance, this.targetDistance, 8 * this.ease, dt);
+    this.pitch = damp(this.pitch, wantPitch, (diving ? 7 : 13) * this.ease, dt);
+    this.distance = damp(this.distance, wantDist, 8 * this.ease, dt);
 
     // Sprint widens the lens and pulls the eye back a touch. Without a visible
     // change in framing, a 2.2x speed increase reads as "the ground scrolls",
@@ -144,6 +148,11 @@ export class ThirdPersonCamera {
 
     const desired = new THREE.Vector3();
     const { focus } = this.computeDesired(target, desired);
+    if (diving) {
+      focus.y = target.y + 0.58;
+      // Pull camera cleanly below y = 0 while diving so the player explores the underwater panorama
+      if (desired.y > -0.32) desired.y = -0.32;
+    }
     this.lastFocus.copy(focus);
     // the extra follow distance rides on top of the occlusion-safe distance
     if (sprintPull > 0.001) {
@@ -158,8 +167,8 @@ export class ThirdPersonCamera {
     for (let d = 0.8; d <= this.distance; d += step) {
       const p = focus.clone().addScaledVector(rayDir, d);
       const ground = this.field.height(p.x, p.z);
-      if (p.y < ground + 0.5) {
-        allowed = Math.min(allowed, Math.max(1.9, d - 0.75));
+      if (p.y < ground + 0.45) {
+        allowed = Math.min(allowed, Math.max(1.9, d - 0.65));
         break;
       }
     }
@@ -173,15 +182,16 @@ export class ThirdPersonCamera {
     } else {
       // vertical is smoothed harder so hills don't bounce the frame
       const lambdaXZ = 12;
-      const lambdaY = 7;
+      const lambdaY = diving ? 9 : 7;
       this.smoothPos.x = damp(this.smoothPos.x, desired.x, lambdaXZ, dt);
       this.smoothPos.z = damp(this.smoothPos.z, desired.z, lambdaXZ, dt);
       this.smoothPos.y = damp(this.smoothPos.y, desired.y, lambdaY, dt);
     }
 
-    // never dip under the terrain
+    // never dip under the terrain (allow closer seabed clearance when diving)
     const groundHere = this.field.height(this.smoothPos.x, this.smoothPos.z);
-    if (this.smoothPos.y < groundHere + 0.8) this.smoothPos.y = groundHere + 0.8;
+    const minClear = diving ? 0.52 : 0.8;
+    if (this.smoothPos.y < groundHere + minClear) this.smoothPos.y = groundHere + minClear;
 
     this.camera.position.copy(this.smoothPos);
     if (this.shake > 0.001) {
@@ -190,7 +200,7 @@ export class ThirdPersonCamera {
       this.camera.position.x += Math.sin(performance.now() * 0.055) * s;
       this.camera.position.y += Math.cos(performance.now() * 0.07) * s;
     }
-    const lookTarget = focus.clone().add(new THREE.Vector3(0, 0.24, 0));
+    const lookTarget = focus.clone().add(new THREE.Vector3(0, diving ? 0.08 : 0.24, 0));
     this.camera.lookAt(lookTarget);
   }
 

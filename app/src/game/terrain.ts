@@ -6,7 +6,7 @@ import { Perlin2, smoothstep, lerp, hash01, clamp01, mulberry32 } from '../lib/n
 
 const tmpColor = new Float32Array(3);
 
-export const WORLD_SPAN = 300; // world-space span the boot minimap canvas covers
+export const WORLD_SPAN = 380; // world-space span the boot minimap canvas covers
 
 /** Deterministic XY jitter keyed by integer grid coords so chunk seams still match. */
 function jitter(ix: number, iz: number): [number, number] {
@@ -82,22 +82,17 @@ export function buildChunkMesh(field: IslandField, cx: number, cz: number): THRE
 }
 
 /**
- * True when a chunk is nothing but deep OPEN sea — the water plane already covers
- * it, so there is no point building a mesh. The ring around the chunk must be
- * deep as well: an inland lake is deep too, but skipping its bottom left a
- * square hole in the ground.
+ * True only when a chunk is far beyond any coastal diving zone.
+ * Coastal reefs and ocean shelves down to -12.5 BU always build real seabed geometry
+ * so diving anywhere around the island reveals a continuous underwater world.
  */
 export function isDeepSea(field: IslandField, cx: number, cz: number): boolean {
   const ox = cx * CHUNK;
   const oz = cz * CHUNK;
-  for (let j = 0; j <= 4; j++) {
-    for (let i = 0; i <= 4; i++) {
-      if (field.height(ox + (i / 4) * CHUNK, oz + (j / 4) * CHUNK) > -4.2) return false;
+  for (let j = 0; j <= 3; j++) {
+    for (let i = 0; i <= 3; i++) {
+      if (field.height(ox + (i / 3) * CHUNK, oz + (j / 3) * CHUNK) > -12.5) return false;
     }
-  }
-  for (let k = -6; k <= CHUNK + 6; k += 4) {
-    if (field.height(ox + k, oz - 6) > -1 || field.height(ox + k, oz + CHUNK + 6) > -1) return false;
-    if (field.height(ox - 6, oz + k) > -1 || field.height(ox + CHUNK + 6, oz + k) > -1) return false;
   }
   return true;
 }
@@ -108,6 +103,71 @@ export function chunkRange(tiles: TileState[], margin = 1): { x0: number; x1: nu
   return { x0: Math.floor(b.minX / CHUNK), x1: Math.floor(b.maxX / CHUNK), z0: Math.floor(b.minZ / CHUNK), z1: Math.floor(b.maxZ / CHUNK) };
 }
 
+/** Shared underwater caustics & lighting uniforms updated once per frame for all terrain meshes. */
+const terrainCausticsUniforms = {
+  uTime: { value: 0 },
+  uSunStrength: { value: 1 },
+  uCamY: { value: 6 },
+};
+
+export function patchTerrainUnderwaterShader(mat: THREE.MeshStandardMaterial) {
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uCaustTime = terrainCausticsUniforms.uTime;
+    shader.uniforms.uCaustSun = terrainCausticsUniforms.uSunStrength;
+    shader.uniforms.uCaustCamY = terrainCausticsUniforms.uCamY;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vTerrainWorldPos;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+vTerrainWorldPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uCaustTime;
+uniform float uCaustSun;
+uniform float uCaustCamY;
+varying vec3 vTerrainWorldPos;
+
+float seabedCaustic( vec2 p, float t ) {
+  vec2 p1 = p * 0.42 + vec2( t * 0.34, -t * 0.21 );
+  vec2 p2 = p * 0.56 + vec2( -t * 0.26, t * 0.31 );
+  float c1 = abs( sin( p1.x + sin( p1.y * 1.35 + t * 0.65 ) ) + cos( p1.y + cos( p1.x * 1.25 - t * 0.55 ) ) );
+  float c2 = abs( sin( p2.x - cos( p2.y * 1.45 - t * 0.72 ) ) + cos( p2.y + sin( p2.x * 1.18 + t * 0.48 ) ) );
+  float v = 1.0 - min( c1, c2 ) * 0.48;
+  return pow( clamp( v, 0.0, 1.0 ), 3.4 );
+}`,
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+if ( vTerrainWorldPos.y < 0.08 ) {
+  float depth = max( 0.0, -vTerrainWorldPos.y );
+  float subMask = smoothstep( 0.08, -0.18, vTerrainWorldPos.y );
+  // Natural marine absorption: warm sunlit golden-teal sand in shallows -> luminous deep ocean floor
+  vec3 reefTint = mix( vec3( 0.42, 0.78, 0.78 ), vec3( 0.07, 0.28, 0.44 ), clamp( depth / 8.5, 0.0, 1.0 ) );
+  reflectedLight.directDiffuse = mix( reflectedLight.directDiffuse, reflectedLight.directDiffuse * reefTint * 1.04, subMask * 0.80 );
+  reflectedLight.indirectDiffuse = mix( reflectedLight.indirectDiffuse, reflectedLight.indirectDiffuse * reefTint * 1.08 + vec3( 0.015, 0.06, 0.095 ), subMask * 0.76 );
+
+  // Dancing sunlit underwater caustics projected across the seabed
+  float cFade = exp( -depth * 0.14 ) * subMask * ( 0.24 + 0.76 * uCaustSun );
+  float cWeb = seabedCaustic( vTerrainWorldPos.xz, uCaustTime );
+  float boost = uCaustCamY < 0.0 ? 0.38 : 0.24;
+  reflectedLight.directDiffuse += vec3( 0.44, 0.88, 0.94 ) * cWeb * cFade * boost;
+}`,
+      );
+  };
+  mat.customProgramCacheKey = () => 'mist-terrain-caustics-v1';
+}
+
 /** Chunked terrain: chunks are built on demand so new regions can extend the world. */
 export class TerrainChunks {
   readonly group = new THREE.Group();
@@ -115,6 +175,7 @@ export class TerrainChunks {
   /** chunks whose geometry came from the Blender terrain export (not built in the browser) */
   private imported = new Set<number>();
   private mat: THREE.MeshStandardMaterial;
+  private abyssSkirt: THREE.Mesh;
   triangleCount = 0;
   /** meshes touched by the last buildRange, so callers can fog-reveal them */
   readonly lastBuilt: THREE.Mesh[] = [];
@@ -123,13 +184,73 @@ export class TerrainChunks {
 
   constructor(field: IslandField) {
     this.field = field;
-    this.mat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      flatShading: true,
-      roughness: 0.95,
+    this.mat = terrainMaterial();
+    this.group.name = 'Terrain_Chunks';
+
+    // Wide deep ocean floor plane beneath all chunks so diving underwater NEVER shows bright sky void
+    const skirtGeo = new THREE.PlaneGeometry(760, 760);
+    skirtGeo.rotateX(-Math.PI / 2);
+    const skirtMat = new THREE.MeshStandardMaterial({
+      color: 0x264c58,
+      roughness: 0.96,
       metalness: 0,
     });
-    this.group.name = 'Terrain_Chunks';
+    patchTerrainUnderwaterShader(skirtMat);
+    this.abyssSkirt = new THREE.Mesh(skirtGeo, skirtMat);
+    this.abyssSkirt.position.y = -11.4;
+    this.abyssSkirt.receiveShadow = true;
+    this.abyssSkirt.name = 'Seabed_Abyss_Floor';
+    this.group.add(this.abyssSkirt);
+  }
+
+  /** Updates animated underwater caustics & sunlight penetration on all terrain chunks. */
+  updateUnderwater(time: number, sunStrength: number, camY: number, px: number, pz: number) {
+    terrainCausticsUniforms.uTime.value = time;
+    terrainCausticsUniforms.uSunStrength.value = sunStrength;
+    terrainCausticsUniforms.uCamY.value = camY;
+    this.abyssSkirt.position.x = Math.round(px / 20) * 20;
+    this.abyssSkirt.position.z = Math.round(pz / 20) * 20;
+  }
+
+  /**
+   * Samples exact interpolated height on the rendered triangulated chunk mesh at (x, z),
+   * eliminating the tiny height mismatch between analytic noise and triangulated terrain
+   * facets that caused grass tufts to poke/clip on hillsides.
+   */
+  surfaceHeight(x: number, z: number): number {
+    const cx = Math.floor(x / CHUNK);
+    const cz = Math.floor(z / CHUNK);
+    const mesh = this.chunks.get((cx + 512) * 4096 + (cz + 512));
+    if (!mesh) return this.field.height(x, z);
+    const pos = mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+    if (!pos || pos.count < (SUBDIV + 1) * (SUBDIV + 1)) return this.field.height(x, z);
+
+    const step = CHUNK / SUBDIV;
+    const row = SUBDIV + 1;
+    const fx = (x - cx * CHUNK) / step;
+    const fz = (z - cz * CHUNK) / step;
+    const i = Math.max(0, Math.min(SUBDIV - 1, Math.floor(fx)));
+    const j = Math.max(0, Math.min(SUBDIV - 1, Math.floor(fz)));
+    const u = Math.max(0, Math.min(1, fx - i));
+    const v = Math.max(0, Math.min(1, fz - j));
+
+    const a = j * row + i;
+    const b = a + 1;
+    const d = a + row;
+    const c = d + 1;
+
+    const ya = pos.getY(a);
+    const yb = pos.getY(b);
+    const yc = pos.getY(c);
+    const yd = pos.getY(d);
+
+    // Match the exact diagonal split used in buildChunkMesh()
+    if ((cx + cz + i + j) % 2 === 0) {
+      // triangles: (a, c, b) where u >= v, and (a, d, c) where v > u
+      return u >= v ? ya + u * (yb - ya) + v * (yc - yb) : ya + u * (yc - yd) + v * (yd - ya);
+    }
+    // triangles: (a, d, b) where u + v <= 1, and (b, d, c) where u + v > 1
+    return u + v <= 1 ? ya + u * (yb - ya) + v * (yd - ya) : yc + (1 - u) * (yd - yc) + (1 - v) * (yb - yc);
   }
 
   has(cx: number, cz: number): boolean {
@@ -251,7 +372,9 @@ function toRgb(src: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): T
 }
 
 export function terrainMaterial(): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95, metalness: 0 });
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95, metalness: 0 });
+  patchTerrainUnderwaterShader(mat);
+  return mat;
 }
 
 // --------------------------------------------------------------------------- coastline
@@ -749,6 +872,11 @@ export function mapPainter(field: IslandField, size: number, span: number, cx = 
     for (let px = 0; px < size; px++) heights[base + px] = field.height(cx + (px / size - 0.5) * span, z);
   };
 
+  const lakes = field.specialWaterZones().map((z) => ({
+    ...z,
+    rgb: new THREE.Color(z.color),
+  }));
+
   const paintRow = (py: number) => {
     heightsOf(py + 1);
     const z = cz + (py / size - 0.5) * span;
@@ -780,22 +908,43 @@ export function mapPainter(field: IslandField, size: number, span: number, cx = 
           g += (slopeTone.g - g) * k;
           b += (slopeTone.b - b) * k;
         }
-        // where plants grow the ground is mottled, like leaves seen from far above
+        // where plants grow the ground is mottled like canopy seen from above
         field.weights(x, z, w);
-        const leafy = Math.min(1, w.forest + w.taiga * 0.85 + w.swamp * 0.7 + w.meadow * 0.5);
-        if (leafy > 0.02) m *= 1 + field.canopyNoise(x, z) * (0.035 + 0.11 * leafy);
-        // the grain of the paper: white noise per dot of the sheet, so it never
-        // lines up into a screen
-        m *= 1 + (((Math.sin(px * 12.9898 + py * 78.233) * 43758.5453) % 1) - 0.5) * 0.05;
+        const leafy = Math.min(1, w.forest + w.jungle * 1.15 + w.taiga * 0.85 + w.swamp * 0.7 + w.meadow * 0.42);
+        if (leafy > 0.02) m *= 1 + field.canopyNoise(x, z) * (0.04 + 0.13 * leafy);
+        // subtle paper grain
+        m *= 1 + (((Math.sin(px * 12.9898 + py * 78.233) * 43758.5453) % 1) - 0.5) * 0.04;
         r *= m;
         g *= m;
         b *= m;
       } else {
-        // water: a faint stir, so the sea is not a flat fill
-        const m = 1 + field.canopyNoise(x * 0.7 + 31, z * 0.7 - 17) * 0.028;
-        r *= m;
-        g *= m;
-        b *= m;
+        // Vivid ocean blue gradient + gentle shoreline foam glow
+        const depth = Math.max(0, -h);
+        const foam = depth < 0.55 ? (1 - depth / 0.55) * 0.22 : 0;
+        const m = 1 + field.canopyNoise(x * 0.65 + 31, z * 0.65 - 17) * 0.032;
+        const shallowT = Math.max(0, Math.min(1, depth / 4.5));
+        r = (r * 0.35 + (0.09 * (1 - shallowT) + 0.02 * shallowT) * 0.65) * m + foam * 0.90;
+        g = (g * 0.35 + (0.58 * (1 - shallowT) + 0.22 * shallowT) * 0.65) * m + foam * 0.96;
+        b = (b * 0.35 + (0.86 * (1 - shallowT) + 0.68 * shallowT) * 0.65) * m + foam * 0.98;
+        for (const lk of lakes) {
+          const dist = Math.hypot(x - lk.x, z - lk.z);
+          if (dist < lk.r * 1.08) {
+            const blend = Math.max(0, Math.min(1, (lk.r * 1.08 - dist) / (lk.r * 0.35)));
+            if (lk.style === 'rainbow') {
+              const phase = (dist / Math.max(1, lk.r)) * 1.35 + field.canopyNoise(x * 0.25, z * 0.25) * 0.16;
+              const pr = 0.54 + 0.46 * Math.cos(6.28318 * (phase + 0.0));
+              const pg = 0.54 + 0.46 * Math.cos(6.28318 * (phase + 0.33));
+              const pb = 0.54 + 0.46 * Math.cos(6.28318 * (phase + 0.67));
+              r = r + (pr - r) * blend * 0.92;
+              g = g + (pg - g) * blend * 0.92;
+              b = b + (pb - b) * blend * 0.92;
+            } else {
+              r = r + (lk.rgb.r - r) * blend * 0.85;
+              g = g + (lk.rgb.g - g) * blend * 0.85;
+              b = b + (lk.rgb.b - b) * blend * 0.85;
+            }
+          }
+        }
       }
       const o = (base + px) * 4;
       data[o] = toByte(Math.max(0, Math.min(1, r)));

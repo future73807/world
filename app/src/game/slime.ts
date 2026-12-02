@@ -94,6 +94,8 @@ const HORN_T_SIGMA = 0.135;
 
 export class Slime {
   readonly root = new THREE.Group();
+  /** Grounded contact shadow mesh — mounted on Player's un-tilted group so lean/bob never tilts it into the floor. */
+  readonly shadowMesh: THREE.Mesh;
   private body: THREE.Mesh;
   private bodyGeo: THREE.BufferGeometry;
   private basePositions: Float32Array;
@@ -111,13 +113,15 @@ export class Slime {
   private lookAt = new THREE.Vector2();
   /**
    * Global multiplier on the contact shadow, set by the player from sun angle
-   * and surface type — the blob is a soft approximation, so it is simply faded
-   * out where a real shadow already exists, and kept at full strength airborne.
+   * and surface type.
    */
-  contactBase = 1;
-  /** blob contact shadow under the slime, shrinks and fades with altitude */
+  contactBase = 0.88;
+  /** soft feathered contact shadow under the slime, shrinks and fades with altitude */
   private contact: THREE.Mesh;
   private contactMat: THREE.MeshBasicMaterial;
+  private contactTex: THREE.CanvasTexture;
+  private shadowOffset = new THREE.Vector2(0.14, 0.16);
+  private shadowStrength = 1;
 
   constructor() {
     this.root.name = 'Slime_Root';
@@ -184,9 +188,9 @@ export class Slime {
     };
     this.body = new THREE.Mesh(this.bodyGeo, bodyMat);
     this.body.name = 'Slime_Body';
-    this.body.castShadow = true;
-    // a smooth organic shell self-shadowing against a moving deform target only
-    // produces banding; the character keeps its cast shadow, but not received acne
+    // Grounding is handled by the slope-conforming sun-shifted shadowMesh mounted
+    // on the player's upright root so there is never a double shadow or map acne.
+    this.body.castShadow = false;
     this.body.receiveShadow = false;
     this.root.add(this.body);
     if (typeof location !== 'undefined' && new URLSearchParams(location.search).has('nobody')) this.body.visible = false;
@@ -211,23 +215,43 @@ export class Slime {
       this.root.add(eye);
     }
 
-    // Contact shadow: a soft blob on the ground. It is what sells "the slime is
-    // in the air" — without a shadow, a lifted body still reads as glued to the
-    // ground because the eye has no cue for the gap.
-    const contactGeo = new THREE.CircleGeometry(0.9, 24);
+    // Soft radial-feathered ground contact shadow: drapes cleanly over terrain slopes
+    // beneath the slime without tilting with forward/strafe lean or double-offsetting air height.
+    const sc = document.createElement('canvas');
+    sc.width = sc.height = 128;
+    const sg = sc.getContext('2d')!;
+    const sgr = sg.createRadialGradient(64, 64, 6, 64, 64, 58);
+    sgr.addColorStop(0, 'rgba(12, 34, 42, 0.78)');
+    sgr.addColorStop(0.46, 'rgba(14, 40, 48, 0.48)');
+    sgr.addColorStop(0.76, 'rgba(18, 48, 56, 0.14)');
+    sgr.addColorStop(1, 'rgba(18, 48, 56, 0)');
+    sg.fillStyle = sgr;
+    sg.fillRect(0, 0, 128, 128);
+    this.contactTex = new THREE.CanvasTexture(sc);
+    this.contactTex.colorSpace = THREE.SRGBColorSpace;
+
+    const contactGeo = new THREE.PlaneGeometry(2.35, 2.35, 6, 6);
     contactGeo.rotateX(-Math.PI / 2);
     this.contactMat = new THREE.MeshBasicMaterial({
-      color: 0x1b3a33,
+      map: this.contactTex,
       transparent: true,
-      opacity: 0.26,
+      opacity: 0.72,
       depthWrite: false,
-      fog: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     });
     this.contact = new THREE.Mesh(contactGeo, this.contactMat);
     this.contact.name = 'Slime_Contact';
-    this.contact.renderOrder = 3;
-    this.root.add(this.contact);
+    this.contact.renderOrder = 2;
+    this.shadowMesh = this.contact;
+  }
 
+  /** Shifts and dims the grounded shadow based on the live sun/moon direction from DayNightSky. */
+  setShadowLight(dirX: number, dirY: number, dirZ: number, strength = 1) {
+    const reach = THREE.MathUtils.clamp(0.42 / Math.max(0.28, dirY), 0.12, 0.72);
+    this.shadowOffset.set(-dirX * reach, -dirZ * reach);
+    this.shadowStrength = THREE.MathUtils.clamp(strength, 0.25, 1.1);
   }
 
   private buildBody(): {
@@ -564,14 +588,33 @@ export class Slime {
     this.core.position.y = 0.52 * sy;
     this.core.scale.setScalar(1 + Math.sin(this.time * 2.4) * 0.05);
 
-    // contact shadow: stays on the ground plane (the root lifts with the body, so
-    // it is pulled back down by the current altitude), shrinking and fading with
-    // height. A slime in the air with no shadow under it reads as floating.
-    this.contact.position.y = -airHeight + 0.035;
-    const spread = 1 - Math.min(0.62, air * 0.62);
-    const squashShadow = 1 + (sxz - 1) * 0.5;
-    this.contact.scale.set(spread * squashShadow, 1, spread * squashShadow);
-    this.contactMat.opacity = (0.26 - air * 0.16) * (1 - air * 0.35) * this.contactBase;
+    // Soft radial contact shadow: mounted directly on Player's un-tilted group so
+    // forward lean, strafe roll, and step bob never slice it into the ground.
+    // `groundDelta(wx, wz) = field.height(wx, wz) - py` ALREADY contains `-airHeight`,
+    // so `contact.position.y` stays at a tiny constant surface lift (`0.045`) and
+    // every vertex conforms accurately to slopes even mid-jump.
+    const localOffX = this.shadowOffset.x * cosY - this.shadowOffset.y * sinY;
+    const localOffZ = this.shadowOffset.x * sinY + this.shadowOffset.y * cosY;
+    const spread = 1 - Math.min(0.46, air * 0.46);
+    const squashShadow = 1 + (sxz - 1) * 0.36;
+    const sScale = spread * squashShadow;
+    this.contact.position.set(localOffX, 0.045, localOffZ);
+    this.contact.scale.set(sScale, 1, sScale);
+    if (groundDelta) {
+      const cPos = this.contact.geometry.attributes.position as THREE.BufferAttribute;
+      const cArr = cPos.array as Float32Array;
+      for (let i = 0; i < cArr.length; i += 3) {
+        const lx = cArr[i] * sScale + localOffX;
+        const lz = cArr[i + 2] * sScale + localOffZ;
+        const wx = px + lx * cosY + lz * sinY;
+        const wz = pz - lx * sinY + lz * cosY;
+        cArr[i + 1] = THREE.MathUtils.clamp(groundDelta(wx, wz), -6.5, 1.4);
+      }
+      cPos.needsUpdate = true;
+    }
+    const opacity = (0.76 - air * 0.34) * this.contactBase * this.shadowStrength;
+    this.contactMat.opacity = Math.max(0, opacity);
+    this.contact.visible = opacity > 0.015;
 
     // blinking: the lid shell only appears for the short moment the eye is closing.
     // Keeping it visible at rest hid the eye entirely behind a body-coloured dome.

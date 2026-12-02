@@ -6,9 +6,11 @@ export type Intent = {
   lookX: number;
   lookY: number;
   jump: boolean;
+  /** held: swim upwards while underwater */
+  rise: boolean;
   sprint: boolean;
   interact: boolean;
-  /** held: swim downwards */
+  /** held: swim downwards (Left Ctrl / F / X / touch) */
   dive: boolean;
   pressed: Set<string>;
 };
@@ -22,6 +24,7 @@ export class InputController {
     lookX: 0,
     lookY: 0,
     jump: false,
+    rise: false,
     sprint: false,
     interact: false,
     dive: false,
@@ -79,7 +82,7 @@ export class InputController {
       const k = e.code;
       this.keys.add(k);
       this.justPressed.add(k);
-      if (['Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyF', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(k)) {
+      if (['Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyF', 'ControlLeft', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(k)) {
         e.preventDefault();
       }
       this.markKbm();
@@ -249,10 +252,11 @@ export class InputController {
     i.lookX = this.pendingLookX + this.touchLook.x;
     i.lookY = this.pendingLookY + this.touchLook.y;
     i.jump = this.keys.has('Space') || this.justPressed.has('Space');
+    i.rise = this.keys.has('Space');
     i.sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchSprint || this.rmbSprint;
     i.interact = this.keys.has('KeyE') || this.touchInteract;
-    // F to dive (never Ctrl: Ctrl+W, a swimmer's forward stroke, closes the tab)
-    i.dive = this.keys.has('KeyF') || this.keys.has('KeyX') || this.touchDive;
+    // Left Ctrl to dive (plus F/X/touch fallback)
+    i.dive = this.keys.has('ControlLeft') || this.keys.has('KeyF') || this.keys.has('KeyX') || this.touchDive;
     i.pressed = new Set(this.justPressed);
     this.pendingLookX = 0;
     this.pendingLookY = 0;

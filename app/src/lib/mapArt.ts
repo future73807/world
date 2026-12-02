@@ -81,6 +81,36 @@ export function drawPlayerArrow(ctx: CanvasRenderingContext2D, len = 19) {
   ctx.fill();
 }
 
+const arrowSpriteCache = new Map<number, HTMLCanvasElement>();
+
+/**
+ * Returns a pre-baked offscreen sprite of the player arrow + luminous halo so
+ * 60fps map loops draw it with a single drawImage instead of allocating radial
+ * and linear gradients on every frame.
+ */
+export function getPlayerArrowSprite(len = 25): HTMLCanvasElement {
+  const cached = arrowSpriteCache.get(len);
+  if (cached) return cached;
+  const pad = Math.ceil(len * 2.1);
+  const size = pad * 2;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  ctx.translate(pad, pad);
+  const outer = ctx.createRadialGradient(0, 0, 2, 0, 0, len * 1.15);
+  outer.addColorStop(0, 'rgba(255,255,255,0.82)');
+  outer.addColorStop(0.66, 'rgba(255,255,255,0.24)');
+  outer.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.beginPath();
+  ctx.arc(0, 0, len * 1.15, 0, Math.PI * 2);
+  ctx.fillStyle = outer;
+  ctx.fill();
+  drawPlayerArrow(ctx, len);
+  arrowSpriteCache.set(len, c);
+  return c;
+}
+
 let seed = 1;
 const rnd = () => {
   seed = (seed * 16807) % 2147483647;
@@ -93,32 +123,27 @@ let fogShapeJoined: HTMLCanvasElement | null = null;
 /**
  * Bakes the SHAPE of the fog from the fog-of-war mask: a white sheet whose alpha
  * is the mask's, softened at the edges so coastlines and the frontier feather.
- *
- * The shape carries no cloud of its own. The cloud is drawn once, across the whole
- * view, by paintFogLayer, and this only says where it is lifted. An earlier version
- * painted cumulus into this sheet too, and where its square met the cloud field
- * outside it two different skies met at a hard rectangle — the faint lines running
- * the height and width of the map that kept being reported.
  */
 export function bakeFog(explored: HTMLCanvasElement): HTMLCanvasElement {
-  const pad = 16;
+  const pad = 44;
   const w = explored.width;
   const h = explored.height;
   if (!fogShape) fogShape = document.createElement('canvas');
   if (!fogShapeJoined) fogShapeJoined = document.createElement('canvas');
   fogShapeJoined.width = w + pad * 2;
   fogShapeJoined.height = h + pad * 2;
-  // nine copies joined before any blur: blurred one at a time, each copy faded at
-  // its own border and a darker valley ran along every seam
+  // nine copies joined before blur so edges wrap cleanly with zero seam valleys
   const jctx = fogShapeJoined.getContext('2d')!;
+  jctx.clearRect(0, 0, fogShapeJoined.width, fogShapeJoined.height);
   for (let j = -1; j <= 1; j++) {
     for (let i = -1; i <= 1; i++) jctx.drawImage(explored, pad + i * w, pad + j * h);
   }
-  // a light blur: the mask's own edges are the shape of the known world
+  // Wide silky Gaussian feather so coastlines dissolve gently into sea mist
   fogShape.width = w + pad * 2;
   fogShape.height = h + pad * 2;
   const ctx = fogShape.getContext('2d')!;
-  ctx.filter = 'blur(2px)';
+  ctx.clearRect(0, 0, fogShape.width, fogShape.height);
+  ctx.filter = 'blur(18px)';
   ctx.drawImage(fogShapeJoined, 0, 0);
   ctx.filter = 'none';
   // flat white: only the alpha is read
@@ -126,7 +151,7 @@ export function bakeFog(explored: HTMLCanvasElement): HTMLCanvasElement {
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, fogShape.width, fogShape.height);
   ctx.globalCompositeOperation = 'source-over';
-  // back to exactly the mask's own square (the pad was only for the blur)
+  // crop back to the mask square
   const out = document.createElement('canvas');
   out.width = w;
   out.height = h;
@@ -136,162 +161,459 @@ export function bakeFog(explored: HTMLCanvasElement): HTMLCanvasElement {
   return out;
 }
 
+interface FogSlotCache {
+  layer: HTMLCanvasElement;
+  pat1: CanvasPattern | null;
+  pat2: CanvasPattern | null;
+  patCtx: CanvasRenderingContext2D | null;
+}
+
+const fogSlotCaches = new Map<string, FogSlotCache>();
+
+function getFogSlot(slot: string): FogSlotCache {
+  let entry = fogSlotCaches.get(slot);
+  if (!entry) {
+    entry = {
+      layer: document.createElement('canvas'),
+      pat1: null,
+      pat2: null,
+      patCtx: null,
+    };
+    fogSlotCaches.set(slot, entry);
+  }
+  return entry;
+}
+
 /**
- * THE fog layer, built for a whole view at once.
- *
- * The previous approach laid a finite cloud-mask square over an unbounded map and
- * painted a *different* cloud outside it. Two cloud fields of different tone
- * meeting at a hard rectangle is the visible square the user kept reporting.
- * There is no seam to hide when there is only ONE field: fill the entire view
- * with the seamless cloud tile, then punch the explored area out of it with
- * destination-out. The mask's own soft alpha becomes the fog's edge, so the
- * frontier feathers instead of stopping at a line.
+ * Airy Tsurumi-inspired coastal sea mist layer built for a whole view at once.
+ * Uses isolated per-slot offscreen buffers (`world` vs `mini`) and a single
+ * clipped `destination-in` pass (zero double-inversion scratch canvas) for
+ * locked 60fps panning.
  */
-let fogLayerCanvas: HTMLCanvasElement | null = null;
-let fogMaskCanvas: HTMLCanvasElement | null = null;
 export function paintFogLayer(
   w: number,
   h: number,
   drawMask: (ctx: CanvasRenderingContext2D) => void,
-  opts: { tileScale: number; originX: number; originY: number; maskRect: { x: number; y: number; w: number; h: number } },
+  opts: {
+    tileScale: number;
+    originX: number;
+    originY: number;
+    maskRect: { x: number; y: number; w: number; h: number };
+    /** animated cloud drift offset in screen px */
+    driftX?: number;
+    driftY?: number;
+    /** resolution scale (defaults to 0.28 for silky, light, 60fps mist) */
+    resScale?: number;
+    /** cache key version for the explored fog mask */
+    maskVersion?: number;
+    /** isolated buffer slot so multiple maps never thrash shared canvases */
+    slot?: 'world' | 'mini';
+  },
 ): HTMLCanvasElement {
-  let c = fogLayerCanvas;
-  if (!c) {
-    c = document.createElement('canvas');
-    fogLayerCanvas = c;
-  }
-  if (c.width !== w || c.height !== h) {
-    c.width = w;
-    c.height = h;
+  const rs = opts.resScale ?? 0.28;
+  const fw = Math.max(1, Math.ceil(w * rs));
+  const fh = Math.max(1, Math.ceil(h * rs));
+  const cache = getFogSlot(opts.slot ?? 'world');
+
+  const c = cache.layer;
+  if (c.width !== fw || c.height !== fh) {
+    c.width = fw;
+    c.height = fh;
   }
   const ctx = c.getContext('2d')!;
+  if (cache.patCtx !== ctx) {
+    cache.patCtx = ctx;
+    cache.pat1 = ctx.createPattern(bakeCloudTile(), 'repeat');
+    cache.pat2 = ctx.createPattern(bakeCloudWispsTile(), 'repeat');
+  }
+
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, w, h);
+  ctx.clearRect(0, 0, fw, fh);
   ctx.globalCompositeOperation = 'source-over';
 
-  // one seamless cloud field over the whole view, pinned to the WORLD origin so
-  // it pans with the map instead of sliding under it like a screen texture
-  const tile = bakeCloudTile();
-  const pat = ctx.createPattern(tile, 'repeat');
-  if (pat) {
-    const s = opts.tileScale;
-    pat.setTransform?.(new DOMMatrix([s, 0, 0, s, opts.originX, opts.originY]));
-    ctx.fillStyle = pat;
-    ctx.fillRect(0, 0, w, h);
-  } else {
-    ctx.fillStyle = 'rgb(214, 232, 244)';
-    ctx.fillRect(0, 0, w, h);
-  }
-  // one pale wash over the whole field: the minimap and the full map then cannot
-  // disagree about the fog tone
-  ctx.fillStyle = 'rgba(232, 244, 250, 0.55)';
-  ctx.fillRect(0, 0, w, h);
+  const dx = (opts.driftX ?? 0) * rs;
+  const dy = (opts.driftY ?? 0) * rs;
+  const ox = opts.originX * rs;
+  const oy = opts.originY * rs;
 
-  // Punch the explored area out. The mask's alpha is INVERTED relative to what
-  // destination-out needs: the baked mask is ~1 over *unexplored* cloud and ~0
-  // over walked ground, while destination-out erases by (1 - src.alpha). So the
-  // mask is first inverted into a scratch canvas — without that step the fog
-  // stayed over the walked island and vanished over the unknown sea, which is
-  // exactly backwards.
-  let inv = fogMaskCanvas;
-  if (!inv) {
-    inv = document.createElement('canvas');
-    fogMaskCanvas = inv;
+  // Light, translucent coastal mist veil so unexplored seas stay airy & luminous
+  ctx.fillStyle = 'rgba(186, 212, 232, 0.34)';
+  ctx.fillRect(0, 0, fw, fh);
+
+  // Layer 1: soft moonlit-silver mist banks gliding gently across unexplored waters
+  if (cache.pat1) {
+    const s = opts.tileScale * 1.18 * rs;
+    ctx.save();
+    ctx.globalAlpha = 0.42;
+    cache.pat1.setTransform?.(new DOMMatrix([s, 0, 0, s, ox + dx * 0.85, oy + dy * 0.65]));
+    ctx.fillStyle = cache.pat1;
+    ctx.fillRect(0, 0, fw, fh);
+    ctx.restore();
   }
-  if (inv.width !== w || inv.height !== h) {
-    inv.width = w;
-    inv.height = h;
+
+  // Layer 2: counter-drifting gossamer vapor ribbons for graceful flowing depth
+  if (cache.pat2) {
+    const s2 = opts.tileScale * 1.38 * rs;
+    ctx.save();
+    ctx.globalAlpha = 0.34;
+    cache.pat2.setTransform?.(
+      new DOMMatrix([s2, 0, 0, s2, ox - dx * 1.25 + 110 * rs, oy + dy * 1.35 + 64 * rs]),
+    );
+    ctx.fillStyle = cache.pat2;
+    ctx.fillRect(0, 0, fw, fh);
+    ctx.restore();
   }
-  const ictx = inv.getContext('2d')!;
-  ictx.setTransform(1, 0, 0, 1, 0, 0);
-  ictx.globalCompositeOperation = 'source-over';
-  ictx.fillStyle = '#ffffff';
-  ictx.fillRect(0, 0, w, h);
-  // white minus mask = "walked" alpha
-  ictx.globalCompositeOperation = 'destination-out';
-  drawMask(ictx);
-  ictx.globalCompositeOperation = 'source-over';
-  // The mask's own border is the one place the cloud could thin: a copy drawn
-  // edge to edge with the next one covers a seam pixel only half each, and a
-  // line of sea showed through it. So the "walked" alpha is wiped outright in a
-  // ring a pixel outside the mask, where nothing has been seen anyway.
+
+  // Single clipped destination-in pass: keeps mist outside maskRect untouched and
+  // feathers cleanly across explored coastlines with zero scratch buffer overhead.
   const r = opts.maskRect;
-  const left = Math.floor(r.x) + 1;
-  const top = Math.floor(r.y) + 1;
-  const right = Math.ceil(r.x + r.w) - 1;
-  const bottom = Math.ceil(r.y + r.h) - 1;
-  const innerTop = Math.max(0, top);
-  const innerH = Math.min(h, bottom) - innerTop;
-  if (top > 0) ictx.clearRect(0, 0, w, top);
-  if (bottom < h) ictx.clearRect(0, bottom, w, h - bottom);
-  if (left > 0 && innerH > 0) ictx.clearRect(0, innerTop, left, innerH);
-  if (right < w && innerH > 0) ictx.clearRect(right, innerTop, w - right, innerH);
+  const clipX = Math.floor(r.x * rs) + 1;
+  const clipY = Math.floor(r.y * rs) + 1;
+  const clipW = Math.ceil((r.x + r.w) * rs) - 1 - clipX;
+  const clipH = Math.ceil((r.y + r.h) * rs) - 1 - clipY;
 
-  ctx.globalCompositeOperation = 'destination-out';
-  ctx.drawImage(inv, 0, 0);
+  if (clipW > 0 && clipH > 0) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(clipX, clipY, clipW, clipH);
+    ctx.clip();
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.scale(rs, rs);
+    drawMask(ctx);
+    ctx.restore();
+  }
+
   ctx.globalCompositeOperation = 'source-over';
   return c;
 }
 
+let worldMistTileCanvas: HTMLCanvasElement | null = null;
+let worldMistTileCtx: CanvasRenderingContext2D | null = null;
+let worldMistCanvas: HTMLCanvasElement | null = null;
+let worldMistCtx: CanvasRenderingContext2D | null = null;
+let worldMistPat1: CanvasPattern | null = null;
+let worldMistPat2: CanvasPattern | null = null;
+
 /**
- * A seamless tile of pure cloud, used to fill the map everywhere OUTSIDE the
- * fog mask's square. The mask is finite and the map sheet is not, so beyond the
- * mask there used to be no fog at all and unexplored terrain showed through —
- * "迷雾图层没有覆盖地图". The tile is drawn centred on each point and repeated
- * at ±size offsets, which makes its cloud lumps continuous.
+ * Renders an exact integer-period seamless drifting coastal mist tile in world
+ * space (so tiling it outside the explored world bounds has ZERO seams) AND its
+ * fog-of-war masked center sheet. Because both live in compact world-space
+ * canvases (320×320), panning and zooming WorldMap require ZERO per-frame fog
+ * rasterization — just GPU drawImage blits at locked 60-120fps.
+ */
+export function paintWorldMistPair(
+  bakedFogMask: HTMLCanvasElement,
+  tSec: number,
+  size = 320,
+): { masked: HTMLCanvasElement; tile: HTMLCanvasElement } {
+  if (!worldMistTileCanvas || worldMistTileCanvas.width !== size || worldMistTileCanvas.height !== size) {
+    worldMistTileCanvas = document.createElement('canvas');
+    worldMistTileCanvas.width = size;
+    worldMistTileCanvas.height = size;
+    worldMistTileCtx = worldMistTileCanvas.getContext('2d')!;
+    worldMistPat1 = worldMistTileCtx.createPattern(bakeCloudTile(), 'repeat');
+    worldMistPat2 = worldMistTileCtx.createPattern(bakeCloudWispsTile(), 'repeat');
+  }
+  if (!worldMistCanvas || worldMistCanvas.width !== size || worldMistCanvas.height !== size) {
+    worldMistCanvas = document.createElement('canvas');
+    worldMistCanvas.width = size;
+    worldMistCanvas.height = size;
+    worldMistCtx = worldMistCanvas.getContext('2d')!;
+  }
+
+  const tctx = worldMistTileCtx!;
+  tctx.setTransform(1, 0, 0, 1, 0, 0);
+  tctx.clearRect(0, 0, size, size);
+  tctx.globalCompositeOperation = 'source-over';
+
+  // Airy translucent sea mist veil
+  tctx.fillStyle = 'rgba(186, 212, 232, 0.34)';
+  tctx.fillRect(0, 0, size, size);
+
+  const dx = tSec * 7.2;
+  const dy = tSec * 2.5 + Math.sin(tSec * 0.35) * 1.8;
+
+  // Exact integer periods of the 512×512 seamless tiles -> 100% seamless tiling across all 4 edges!
+  if (worldMistPat1) {
+    const s1 = size / 512; // 1× exact repeat per tile
+    tctx.save();
+    tctx.globalAlpha = 0.44;
+    worldMistPat1.setTransform?.(new DOMMatrix([s1, 0, 0, s1, dx, dy]));
+    tctx.fillStyle = worldMistPat1;
+    tctx.fillRect(0, 0, size, size);
+    tctx.restore();
+  }
+
+  if (worldMistPat2) {
+    const s2 = size / 1024; // 2× exact repeats per tile
+    tctx.save();
+    tctx.globalAlpha = 0.34;
+    worldMistPat2.setTransform?.(new DOMMatrix([s2, 0, 0, s2, -dx * 1.3 + 48, dy * 1.25 + 28]));
+    tctx.fillStyle = worldMistPat2;
+    tctx.fillRect(0, 0, size, size);
+    tctx.restore();
+  }
+
+  // Copy seamless mist tile into center sheet and feather-mask to unexplored waters
+  const mctx = worldMistCtx!;
+  mctx.setTransform(1, 0, 0, 1, 0, 0);
+  mctx.clearRect(0, 0, size, size);
+  mctx.globalCompositeOperation = 'source-over';
+  mctx.drawImage(worldMistTileCanvas, 0, 0);
+  mctx.globalCompositeOperation = 'destination-in';
+  mctx.imageSmoothingEnabled = true;
+  mctx.drawImage(bakedFogMask, 0, 0, size, size);
+  mctx.globalCompositeOperation = 'source-over';
+
+  return { masked: worldMistCanvas, tile: worldMistTileCanvas };
+}
+
+export function paintWorldMist(
+  bakedFogMask: HTMLCanvasElement,
+  tSec: number,
+  size = 320,
+): HTMLCanvasElement {
+  return paintWorldMistPair(bakedFogMask, tSec, size).masked;
+}
+
+/** Helper: wraps a 512×512 painted work canvas into a 3×3 padded sheet, applies blur
+ *  on the full padded canvas FIRST, and only THEN crops the seamless center 512×512 tile.
+ *  This prevents Chromium's blur-on-cropped-drawImage edge darkening that causes grid seams. */
+function blurSeamlessTile(work: HTMLCanvasElement, blurPx: number): HTMLCanvasElement {
+  const size = work.width;
+  const pad = Math.max(48, Math.ceil(blurPx * 3.5));
+  const full = size + pad * 2;
+
+  const tiled = document.createElement('canvas');
+  tiled.width = full;
+  tiled.height = full;
+  const tctx = tiled.getContext('2d')!;
+  for (let j = -1; j <= 1; j++) {
+    for (let i = -1; i <= 1; i++) {
+      tctx.drawImage(work, pad + i * size, pad + j * size);
+    }
+  }
+
+  const blurred = document.createElement('canvas');
+  blurred.width = full;
+  blurred.height = full;
+  const bctx = blurred.getContext('2d')!;
+  bctx.filter = `blur(${blurPx}px)`;
+  bctx.drawImage(tiled, 0, 0);
+  bctx.filter = 'none';
+
+  const out = document.createElement('canvas');
+  out.width = size;
+  out.height = size;
+  out.getContext('2d')!.drawImage(blurred, pad, pad, size, size, 0, 0, size, size);
+  return out;
+}
+
+/**
+ * Seamless 512×512 Tsurumi Island billowing mist banks: layered moonlit-silver
+ * clouds, cool slate-blue hollows, and subtle lavender-grey vapor swells baked once
+ * with organic painterly softness and mathematically seamless edges.
  */
 let cloudTile: HTMLCanvasElement | null = null;
 export function bakeCloudTile(): HTMLCanvasElement {
   if (cloudTile) return cloudTile;
-  const size = 256;
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = 'rgb(214, 232, 244)';
-  ctx.fillRect(0, 0, size, size);
+  const size = 512;
+  const work = document.createElement('canvas');
+  work.width = size;
+  work.height = size;
+  const wctx = work.getContext('2d')!;
 
-  seed = 31;
-  // draw each lump three times at ±size offsets so the tile wraps seamlessly in
-  // both axes — a plain random speckle would show a grid of seams
-  const n = 74;
-  for (let i = 0; i < n; i++) {
-    const x = rnd() * size;
-    const y = rnd() * size;
-    const r = 16 + rnd() * 44;
-    const roll = rnd();
-    let inner: string;
-    let outer: string;
-    if (roll < 0.42) {
-      inner = 'rgba(255,255,255,0.9)';
-      outer = 'rgba(255,255,255,0)';
-    } else if (roll < 0.78) {
-      inner = 'rgba(226,241,250,0.72)';
-      outer = 'rgba(226,241,250,0)';
-    } else {
-      inner = 'rgba(196,221,236,0.5)';
-      outer = 'rgba(196,221,236,0)';
-    }
+  seed = 41;
+
+  // 1. Gentle airy slate-blue mist hollows for subtle depth without heavy smog
+  for (let i = 0; i < 12; i++) {
+    const cx = rnd() * size;
+    const cy = rnd() * size;
+    const rx = 92 + rnd() * 96;
+    const ry = 46 + rnd() * 56;
+    const tilt = (rnd() - 0.5) * 0.9;
+    const alpha = 0.09 + rnd() * 0.08;
     for (const ox of [-size, 0, size]) {
       for (const oy of [-size, 0, size]) {
-        const g = ctx.createRadialGradient(x + ox - r * 0.2, y + oy - r * 0.28, r * 0.05, x + ox, y + oy, r);
-        g.addColorStop(0, inner);
-        g.addColorStop(1, outer);
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(x + ox, y + oy, r, 0, Math.PI * 2);
-        ctx.fill();
+        wctx.save();
+        wctx.translate(cx + ox, cy + oy);
+        wctx.rotate(tilt);
+        wctx.scale(1, ry / rx);
+        const g = wctx.createRadialGradient(0, 0, rx * 0.08, 0, 0, rx);
+        g.addColorStop(0, `rgba(132, 156, 186, ${alpha.toFixed(2)})`);
+        g.addColorStop(0.55, `rgba(156, 178, 206, ${(alpha * 0.45).toFixed(2)})`);
+        g.addColorStop(1, 'rgba(156, 178, 206, 0)');
+        wctx.fillStyle = g;
+        wctx.beginPath();
+        wctx.arc(0, 0, rx, 0, Math.PI * 2);
+        wctx.fill();
+        wctx.restore();
       }
     }
   }
-  cloudTile = c;
+
+  // 2. Painterly airy moonlit-silver sea mist banks
+  for (let i = 0; i < 18; i++) {
+    const cx = rnd() * size;
+    const cy = rnd() * size;
+    const len = 100 + rnd() * 140;
+    const width = 28 + rnd() * 32;
+    const ang = -0.35 + rnd() * 0.7;
+    const curl = (rnd() - 0.5) * 82;
+    const bright = 0.28 + rnd() * 0.24;
+    const tone = i % 3 === 0 ? [232, 240, 250] : [244, 249, 255];
+
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        const sx = cx + ox - Math.cos(ang) * len * 0.5;
+        const sy = cy + oy - Math.sin(ang) * len * 0.5;
+        const ex = cx + ox + Math.cos(ang) * len * 0.5;
+        const ey = cy + oy + Math.sin(ang) * len * 0.5;
+        const mx = cx + ox - Math.sin(ang) * curl;
+        const my = cy + oy + Math.cos(ang) * curl;
+
+        wctx.save();
+        wctx.lineCap = 'round';
+        wctx.lineWidth = width;
+        wctx.strokeStyle = `rgba(${tone[0]}, ${tone[1]}, ${tone[2]}, ${(bright * 0.44).toFixed(2)})`;
+        wctx.beginPath();
+        wctx.moveTo(sx, sy);
+        wctx.quadraticCurveTo(mx, my, ex, ey);
+        wctx.stroke();
+
+        // Luminous moonlit silver crest along the mist swell
+        wctx.lineWidth = width * 0.4;
+        wctx.strokeStyle = `rgba(250, 253, 255, ${(bright * 0.62).toFixed(2)})`;
+        wctx.beginPath();
+        wctx.moveTo(sx, sy - 4);
+        wctx.quadraticCurveTo(mx, my - 6, ex, ey - 4);
+        wctx.stroke();
+        wctx.restore();
+      }
+    }
+  }
+
+  cloudTile = blurSeamlessTile(work, 14);
+  return cloudTile;
+}
+
+/**
+ * Seamless 512×512 layer of sweeping Tsurumi Island S-curved vapor currents and
+ * curling ghostly mist tendrils that flow smoothly across the fog banks.
+ */
+let cloudWispsTile: HTMLCanvasElement | null = null;
+export function bakeCloudWispsTile(): HTMLCanvasElement {
+  if (cloudWispsTile) return cloudWispsTile;
+  const size = 512;
+  const work = document.createElement('canvas');
+  work.width = size;
+  work.height = size;
+  const wctx = work.getContext('2d')!;
+
+  seed = 127;
+
+  // Flowing S-shaped gossamer mist streams
+  for (let i = 0; i < 20; i++) {
+    const x = rnd() * size;
+    const y = rnd() * size;
+    const span = 125 + rnd() * 145;
+    const amp = 22 + rnd() * 34;
+    const thick = 9 + rnd() * 14;
+    const tilt = -0.3 + rnd() * 0.56;
+    const alpha = 0.24 + rnd() * 0.28;
+    const isLavender = i % 3 === 1;
+    const col = isLavender ? '214, 224, 244' : '244, 249, 255';
+
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        wctx.save();
+        wctx.translate(x + ox, y + oy);
+        wctx.rotate(tilt);
+        wctx.lineCap = 'round';
+        wctx.lineWidth = thick;
+        wctx.strokeStyle = `rgba(${col}, ${alpha.toFixed(2)})`;
+        wctx.beginPath();
+        wctx.moveTo(-span * 0.5, 0);
+        wctx.bezierCurveTo(-span * 0.18, -amp, span * 0.18, amp, span * 0.5, 0);
+        wctx.stroke();
+
+        // Delicate glowing silk filament inside the stream
+        wctx.lineWidth = thick * 0.34;
+        wctx.strokeStyle = `rgba(255, 255, 255, ${(alpha * 0.88).toFixed(2)})`;
+        wctx.beginPath();
+        wctx.moveTo(-span * 0.42, -2);
+        wctx.bezierCurveTo(-span * 0.16, -amp * 0.9, span * 0.16, amp * 0.9, span * 0.42, -2);
+        wctx.stroke();
+        wctx.restore();
+      }
+    }
+  }
+
+  // Subtle curling vortex eddies inspired by Tsurumi's iconic spiraling sea fog
+  for (let i = 0; i < 7; i++) {
+    const cx = rnd() * size;
+    const cy = rnd() * size;
+    const r0 = 16 + rnd() * 22;
+    const r1 = r0 + 28 + rnd() * 24;
+    const startA = rnd() * Math.PI * 2;
+    const dir = i % 2 === 0 ? 1 : -1;
+    const alpha = 0.26 + rnd() * 0.2;
+
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        wctx.save();
+        wctx.translate(cx + ox, cy + oy);
+        wctx.lineCap = 'round';
+        wctx.lineWidth = 9 + (i % 3) * 3;
+        wctx.strokeStyle = `rgba(234, 242, 254, ${alpha.toFixed(2)})`;
+        wctx.beginPath();
+        const steps = 20;
+        for (let s = 0; s <= steps; s++) {
+          const u = s / steps;
+          const a = startA + dir * u * Math.PI * 1.55;
+          const rr = r0 + (r1 - r0) * u;
+          const px = Math.cos(a) * rr * 1.2;
+          const py = Math.sin(a) * rr * 0.78;
+          if (s === 0) wctx.moveTo(px, py);
+          else wctx.lineTo(px, py);
+        }
+        wctx.stroke();
+        wctx.restore();
+      }
+    }
+  }
+
+  cloudWispsTile = blurSeamlessTile(work, 8);
+  return cloudWispsTile;
+}
+
+/**
+ * Silky soft-edged circular mask for the HUD minimap: solid clear core transitioning
+ * smoothly into a feathered translucent circular rim without any jagged edges.
+ */
+let softRimCache: { key: number; canvas: HTMLCanvasElement } | null = null;
+export function softCircleRim(size: number): HTMLCanvasElement {
+  if (softRimCache?.key === size) return softRimCache.canvas;
+  const S = size * 2;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const ctx = c.getContext('2d')!;
+  const R = S / 2;
+  const g = ctx.createRadialGradient(R, R, R * 0.74, R, R, R * 0.99);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.52, 'rgba(255,255,255,0.96)');
+  g.addColorStop(0.78, 'rgba(255,255,255,0.52)');
+  g.addColorStop(0.94, 'rgba(255,255,255,0.12)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, S, S);
+  softRimCache = { key: size, canvas: c };
   return c;
 }
 
 /**
- * The alpha mask of the minimap's rim: a disc whose edge is frayed like dry
- * brushwork — a few slow lobes, many fine teeth, and grain that lets single hairs
- * of the map reach further out than the rest. Baked once per size.
+ * Legacy frayed rim kept exported only for backwards compatibility if referenced.
  */
 let rimCache: { key: number; canvas: HTMLCanvasElement } | null = null;
 export function raggedRim(size: number): HTMLCanvasElement {

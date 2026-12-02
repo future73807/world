@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { bakeFog, drawPlayerArrow, paintFogLayer, raggedRim } from '../lib/mapArt';
+import { bakeFog, drawPlayerArrow, paintFogLayer, softCircleRim } from '../lib/mapArt';
 import { TILE } from '../game/world';
 import type { TileGrid } from './Hud';
 
@@ -16,124 +16,150 @@ interface MinimapProps {
   fogVersion: number;
   /** the tile E would open, and the one being generated */
   grid?: TileGrid;
+  /** pause background redraws while full-screen overlays own the viewport */
+  paused?: boolean;
 }
 
 const DISC_BU = 76; // world units shown from the centre to the rim
-const CLOUD_PX = 256; // edge of the seamless cloud tile, before scaling
+const CLOUD_PX = 512; // edge of the seamless cloud tile, before scaling
 
 /**
- * Circular minimap: the same height field the world uses, cloud fog over ground
- * not yet seen, and the blue rounded player arrow turning with the camera. Its rim
- * is frayed like dry brushwork rather than faded to a circle, and nothing on it
- * speaks of tiles — only the one tile E would open is lightly outlined, so aiming
- * still has an answer on the map.
+ * Soft-edged circular minimap: matches the 3D terrain heightfield, features gently
+ * drifting cloud fog over unexplored water, shows the rounded blue player arrow,
+ * and fades smoothly into a silky circular feathered rim.
  */
-export function Minimap({ size, source, explored, px, pz, yaw, fogVersion, grid }: MinimapProps) {
+export function Minimap({ size, source, explored, px, pz, yaw, fogVersion, grid, paused = false }: MinimapProps) {
   const ref = useRef<HTMLCanvasElement>(null);
   const fogRef = useRef<{ version: number; canvas: HTMLCanvasElement } | null>(null);
+  const stateRef = useRef({ size, source, explored, px, pz, yaw, fogVersion, grid, paused });
+  stateRef.current = { size, source, explored, px, pz, yaw, fogVersion, grid, paused };
 
   useEffect(() => {
-    const canvas = ref.current;
-    if (!canvas) return;
-    const dpr = Math.min(devicePixelRatio, 2);
-    canvas.width = size * dpr;
-    canvas.height = size * dpr;
-    const ctx = canvas.getContext('2d')!;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, size, size);
+    if (paused) return;
+    let timer = 0;
 
-    // one scale for everything: px per world BU at this disc zoom
-    const discBu = DISC_BU * 2;
-    const scalePx = size / discBu;
+    const draw = () => {
+      const canvas = ref.current;
+      if (!canvas || stateRef.current.paused) return;
+      const { size: sSize, source: src, explored: exp, px: x, pz: z, yaw: yw, fogVersion: fv, grid: grd } = stateRef.current;
+      const dpr = Math.min(devicePixelRatio, 2);
+      const targetW = Math.round(sSize * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetW) {
+        canvas.width = targetW;
+        canvas.height = targetW;
+      }
+      const ctx = canvas.getContext('2d')!;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, sSize, sSize);
 
-    /** Screen rect of a world-span square centred on the world origin. */
-    const rectOf = (spanBu: number) => ({
-      x: size / 2 - px * scalePx + (-spanBu / 2) * scalePx,
-      y: size / 2 - pz * scalePx + (-spanBu / 2) * scalePx,
-      w: spanBu * scalePx,
-    });
+      const discBu = DISC_BU * 2;
+      const scalePx = sSize / discBu;
+      const tSec = performance.now() / 1000;
 
-    if (source) {
-      const worldSpan = (source as HTMLCanvasElement & { worldSpan?: number }).worldSpan ?? 300;
-      const srcSpan = source.width;
-      const sw = (discBu / worldSpan) * srcSpan;
-      const sx = srcSpan / 2 + (px / worldSpan) * srcSpan - sw / 2;
-      const sy = srcSpan / 2 + (pz / worldSpan) * srcSpan - sw / 2;
-      ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(source, sx, sy, sw, sw, 0, 0, size, size);
+      const rectOf = (spanBu: number) => ({
+        x: sSize / 2 - x * scalePx + (-spanBu / 2) * scalePx,
+        y: sSize / 2 - z * scalePx + (-spanBu / 2) * scalePx,
+        w: spanBu * scalePx,
+      });
 
-      // Fog: ONE cloud field across the whole disc with the seen area punched out,
-      // so the mist ends on coastlines and never on the edge of a square.
-      if (explored) {
-        if (!fogRef.current || fogRef.current.version !== fogVersion) {
-          fogRef.current = { version: fogVersion, canvas: bakeFog(explored) };
+      if (src) {
+        const worldSpan = (src as HTMLCanvasElement & { worldSpan?: number }).worldSpan ?? 380;
+        const srcSpan = src.width;
+        const sw = (discBu / worldSpan) * srcSpan;
+        const sx = srcSpan / 2 + (x / worldSpan) * srcSpan - sw / 2;
+        const sy = srcSpan / 2 + (z / worldSpan) * srcSpan - sw / 2;
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(src, sx, sy, sw, sw, 0, 0, sSize, sSize);
+
+        if (exp) {
+          if (!fogRef.current || fogRef.current.version !== fv) {
+            fogRef.current = { version: fv, canvas: bakeFog(exp) };
+          }
+          const fog = fogRef.current.canvas;
+          const fogSpan = (fog as HTMLCanvasElement & { worldSpan?: number }).worldSpan ?? 380;
+          const r = rectOf(fogSpan);
+          const tileScale = sSize / 480;
+          const period = CLOUD_PX * tileScale;
+          const layer = paintFogLayer(
+            Math.round(sSize),
+            Math.round(sSize),
+            (c) => {
+              c.imageSmoothingEnabled = true;
+              c.drawImage(fog, r.x, r.y, r.w, r.w);
+            },
+            {
+              tileScale,
+              originX: (((sSize / 2 - x * scalePx) % period) + period) % period,
+              originY: (((sSize / 2 - z * scalePx) % period) + period) % period,
+              maskRect: { x: r.x, y: r.y, w: r.w, h: r.w },
+              driftX: tSec * 11.0,
+              driftY: tSec * 3.4,
+              resScale: 0.65,
+              maskVersion: fv,
+              slot: 'mini',
+            },
+          );
+          ctx.drawImage(layer, 0, 0, sSize, sSize);
+        } else {
+          ctx.fillStyle = 'rgba(232, 242, 246, 0.96)';
+          ctx.fillRect(0, 0, sSize, sSize);
         }
-        const fog = fogRef.current.canvas;
-        const fogSpan = (fog as HTMLCanvasElement & { worldSpan?: number }).worldSpan ?? 300;
-        const r = rectOf(fogSpan);
-        const tileScale = size / 250;
-        const period = CLOUD_PX * tileScale;
-        const layer = paintFogLayer(
-          Math.round(size),
-          Math.round(size),
-          (c) => {
-            c.imageSmoothingEnabled = true;
-            c.drawImage(fog, r.x, r.y, r.w, r.w);
-          },
-          // pinned to the world: the cloud travels with the map under the arrow
-          {
-            tileScale,
-            originX: (((size / 2 - px * scalePx) % period) + period) % period,
-            originY: (((size / 2 - pz * scalePx) % period) + period) % period,
-            maskRect: { x: r.x, y: r.y, w: r.w, h: r.w },
-          },
-        );
-        ctx.drawImage(layer, 0, 0, size, size);
       } else {
-        ctx.fillStyle = 'rgba(232, 242, 246, 0.96)';
-        ctx.fillRect(0, 0, size, size);
+        ctx.fillStyle = 'rgba(218, 238, 246, 0.94)';
+        ctx.fillRect(0, 0, sSize, sSize);
       }
-    } else {
-      ctx.fillStyle = 'rgba(232, 242, 246, 0.96)';
-      ctx.fillRect(0, 0, size, size);
-    }
 
-    // only the tile E would open (and the one being opened) is marked: a soft
-    // dashed outline, nothing that lays a grid over the land
-    const aimed = grid?.frontier.find((f) => f.open);
-    const mark = aimed ?? grid?.gen;
-    if (mark) {
-      const tx = (v: number) => size / 2 + (v - px) * scalePx;
-      const tz = (v: number) => size / 2 + (v - pz) * scalePx;
-      const w = TILE * scalePx;
-      const sx = tx(mark.x * TILE - TILE / 2);
-      const sy = tz(mark.z * TILE - TILE / 2);
-      const r = Math.min(10, w * 0.16);
+      // Highlight the currently targeted or generating tile
+      const aimed = grd?.frontier.find((f) => f.open);
+      const mark = aimed ?? grd?.gen;
+      if (mark) {
+        const tx = (v: number) => sSize / 2 + (v - x) * scalePx;
+        const tz = (v: number) => sSize / 2 + (v - z) * scalePx;
+        const w = TILE * scalePx;
+        const sx = tx(mark.x * TILE - TILE / 2);
+        const sy = tz(mark.z * TILE - TILE / 2);
+        const rad = Math.min(10, w * 0.16);
+        ctx.beginPath();
+        ctx.roundRect(sx, sy, w, w, rad);
+        if (grd?.gen) {
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.26)';
+          ctx.fill();
+        }
+        ctx.setLineDash([7, 6]);
+        ctx.lineDashOffset = -tSec * 12;
+        ctx.lineWidth = grd?.gen ? 2.4 : 1.7;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Player arrow centered on the disc
+      ctx.save();
+      ctx.translate(sSize / 2, sSize / 2);
+      ctx.rotate(-yw);
+      drawPlayerArrow(ctx, 21);
+      ctx.restore();
+
+      // Subtle inner luminous ring just inside the soft feather
+      ctx.save();
       ctx.beginPath();
-      ctx.roundRect(sx, sy, w, w, r);
-      if (grid?.gen) {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.26)';
-        ctx.fill();
-      }
-      ctx.setLineDash([7, 6]);
-      ctx.lineDashOffset = -performance.now() / 90; // the outline slowly walks round the tile
-      ctx.lineWidth = grid?.gen ? 2.4 : 1.7;
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.arc(sSize / 2, sSize / 2, sSize * 0.445, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+      ctx.lineWidth = 1.5;
       ctx.stroke();
-      ctx.setLineDash([]);
-    }
+      ctx.restore();
 
-    // player: one blue rounded arrow, screen-up = facing direction
-    ctx.translate(size / 2, size / 2);
-    ctx.rotate(-yaw);
-    drawPlayerArrow(ctx, 23);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      // Apply silky soft-edged circular feather mask
+      ctx.globalCompositeOperation = 'destination-in';
+      ctx.drawImage(softCircleRim(sSize), 0, 0, sSize, sSize);
+      ctx.globalCompositeOperation = 'source-over';
+    };
 
-    // the rim: everything outside a frayed, brush-drawn edge is wiped away
-    ctx.globalCompositeOperation = 'destination-in';
-    ctx.drawImage(raggedRim(size), 0, 0, size, size);
-    ctx.globalCompositeOperation = 'source-over';
-  }, [size, source, explored, px, pz, yaw, fogVersion, grid]);
+    draw();
+    // Gentle 12Hz refresh keeps minimap clouds smoothly drifting at negligible CPU cost
+    timer = window.setInterval(draw, 84);
+    return () => window.clearInterval(timer);
+  }, [paused]);
 
   return <canvas ref={ref} style={{ width: size, height: size }} />;
 }

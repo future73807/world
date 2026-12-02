@@ -1,7 +1,7 @@
 {
  "version": 2,
- "blender": "4.3.2",
- "generated": "2026-11-24 23:56:40 + cc0 + cc0 + cc0 + cc0 + cc0 + cc0",
+ "blender": "majo-no-tabitabi-sculpt + smooth-normals-packer",
+ "generated": "2026-11-28T18:51:27.003Z",
  "glb": "prefabs.glb",
  "models": {
   "beach_driftwood": {
@@ -14,18 +14,18 @@
    ],
    "desc": "被海水冲白了的扭曲浮木。",
    "group": "beach",
-   "tris": 412,
-   "lod1Tris": 130,
+   "tris": 2400,
+   "lod1Tris": 800,
    "glow": false,
    "size": [
-    2.838,
-    1.144,
-    1.076
+    5.065,
+    1.05,
+    0.748
    ],
    "base": -0.06,
    "collide": {
-    "r": 0.52,
-    "h": 0.62
+    "r": 0.34,
+    "h": 1
    },
    "material": {},
    "scale": [
@@ -45,13 +45,13 @@
    ],
    "desc": "趴在沙上的橙红色五角海星。",
    "group": "beach",
-   "tris": 1200,
-   "lod1Tris": 264,
+   "tris": 630,
+   "lod1Tris": 195,
    "glow": false,
    "size": [
-    0.617,
-    0.105,
-    0.638
+    0.639,
+    0.114,
+    0.666
    ],
    "base": -0.06,
    "collide": false,
@@ -74,18 +74,18 @@
    ],
    "desc": "表面沟回起伏的淡紫色脑珊瑚。",
    "group": "beach",
-   "tris": 1440,
-   "lod1Tris": 316,
+   "tris": 772,
+   "lod1Tris": 213,
    "glow": false,
    "size": [
-    1.135,
-    0.375,
-    1.138
+    1.484,
+    1.005,
+    1.292
    ],
    "base": -0.06,
    "collide": {
-    "r": 0.27,
-    "h": 0.38
+    "r": 0.58,
+    "h": 0.95
    },
    "material": {},
    "scale": [
@@ -106,13 +106,13 @@
    ],
    "desc": "粉红色的分叉鹿角珊瑚。",
    "group": "beach",
-   "tris": 900,
-   "lod1Tris": 120,
+   "tris": 736,
+   "lod1Tris": 224,
    "glow": false,
    "size": [
-    0.505,
-    1.104,
-    0.413
+    1.26,
+    1.473,
+    1.142
    ],
    "base": -0.06,
    "collide": false,
@@ -135,13 +135,13 @@
    ],
    "desc": "像一把橙色小扇子的扇珊瑚。",
    "group": "beach",
-   "tris": 528,
-   "lod1Tris": 115,
+   "tris": 708,
+   "lod1Tris": 212,
    "glow": false,
    "size": [
-    1.24,
-    1.283,
-    0.04
+    1.812,
+    1.279,
+    0.256
    ],
    "base": -0.06,
    "collide": false,
@@ -163,18 +163,18 @@
    ],
    "desc": "暖赭色的风蚀巨石。",
    "group": "desert",
-   "tris": 172,
-   "lod1Tris": 54,
+   "tris": 320,
+   "lod1Tris": 110,
    "glow": false,
    "size": [
-    1.669,
-    0.605,
-    1.259
+    1.592,
+    0.92,
+    1.405
    ],
    "base": -0.06,
    "collide": {
-    "r": 0.72,
-    "h": 1.05
+    "r": 0.63,
+    "h": 0.87
    },
    "material": {},
    "scale": [
@@ -194,15 +194,15 @@
    ],
    "desc": "带棱的墨绿柱状仙人掌，两条手臂向上弯，顶端开一朵粉花。",
    "group": "desert",
-   "tris": 1064,
-   "lod1Tris": 487,
+   "tris": 996,
+   "lod1Tris": 300,
    "glow": false,
    "size": [
-    1.526,
-    2.551,
-    0.832
+    1.86,
+    3.27,
+    0.694
    ],
-   "base": 0.0,
+   "base": 0,
    "collide": {
     "r": 0.42,
     "h": 2.5
@@ -213,7 +213,7 @@
     1.3
    ],
    "castShadow": true,
-   "sink": 0.0,
+   "sink": 0,
    "farCut": 24
   },
   "desert_cactus_b": {
@@ -225,15 +225,15 @@
    ],
    "desc": "圆鼓鼓的刺球仙人掌，顶着一朵黄花。",
    "group": "desert",
-   "tris": 422,
-   "lod1Tris": 174,
+   "tris": 1388,
+   "lod1Tris": 428,
    "glow": false,
    "size": [
-    1.152,
-    0.858,
-    1.121
+    1.319,
+    0.865,
+    0.988
    ],
-   "base": 0.0,
+   "base": 0,
    "collide": {
     "r": 0.45,
     "h": 0.8
@@ -244,7 +244,7 @@
     1.3
    ],
    "castShadow": true,
-   "sink": 0.0,
+   "sink": 0,
    "farCut": 24
   },
   "desert_grass": {
@@ -257,13 +257,13 @@
    ],
    "desc": "一丛金黄色的干草。",
    "group": "desert",
-   "tris": 364,
-   "lod1Tris": 89,
+   "tris": 77,
+   "lod1Tris": 25,
    "glow": false,
    "size": [
-    0.543,
-    0.667,
-    0.775
+    0.619,
+    0.514,
+    0.575
    ],
    "base": -0.06,
    "collide": false,
@@ -285,18 +285,18 @@
    ],
    "desc": "一层层赭红砂岩叠起来的小岩丘。",
    "group": "desert",
-   "tris": 616,
-   "lod1Tris": 146,
+   "tris": 352,
+   "lod1Tris": 90,
    "glow": false,
    "size": [
-    4.332,
-    2.26,
-    4.269
+    8.016,
+    4.467,
+    7.484
    ],
    "base": -0.06,
    "collide": {
-    "r": 1.04,
-    "h": 2.26
+    "r": 3.37,
+    "h": 4.24
    },
    "material": {},
    "scale": [
@@ -316,13 +316,13 @@
    ],
    "desc": "干枯多刺的灰绿小灌木。",
    "group": "desert",
-   "tris": 642,
-   "lod1Tris": 47,
+   "tris": 610,
+   "lod1Tris": 220,
    "glow": false,
    "size": [
-    2.1,
-    1.616,
-    1.68
+    1.537,
+    1.043,
+    1.576
    ],
    "base": -0.06,
    "collide": false,
@@ -345,13 +345,13 @@
    ],
    "desc": "六瓣白色小花，黄花心。",
    "group": "shared",
-   "tris": 732,
-   "lod1Tris": 107,
+   "tris": 519,
+   "lod1Tris": 178,
    "glow": false,
    "size": [
-    0.336,
-    0.615,
-    0.329
+    0.6,
+    0.528,
+    0.651
    ],
    "base": -0.06,
    "collide": false,
@@ -374,13 +374,13 @@
    ],
    "desc": "五瓣粉色小花。",
    "group": "shared",
-   "tris": 732,
-   "lod1Tris": 107,
+   "tris": 519,
+   "lod1Tris": 183,
    "glow": false,
    "size": [
-    0.336,
-    0.615,
-    0.329
+    0.6,
+    0.507,
+    0.651
    ],
    "base": -0.06,
    "collide": false,
@@ -403,13 +403,13 @@
    ],
    "desc": "五瓣天蓝色小花。",
    "group": "shared",
-   "tris": 692,
-   "lod1Tris": 97,
+   "tris": 519,
+   "lod1Tris": 173,
    "glow": false,
    "size": [
-    0.335,
-    0.615,
-    0.326
+    0.6,
+    0.571,
+    0.651
    ],
    "base": -0.06,
    "collide": false,
@@ -434,18 +434,18 @@
    ],
    "desc": "横躺在地上的倒木，背阴面长满苔。",
    "group": "forest",
-   "tris": 412,
-   "lod1Tris": 130,
+   "tris": 2400,
+   "lod1Tris": 800,
    "glow": false,
    "size": [
-    3.178,
-    1.042,
-    1.001
+    1.04,
+    0.96,
+    3.385
    ],
    "base": -0.06,
    "collide": {
-    "r": 0.5,
-    "h": 0.86
+    "r": 0.47,
+    "h": 0.91
    },
    "material": {},
    "scale": [
@@ -467,13 +467,13 @@
    ],
    "desc": "伞盖红色带白点的迷你小蘑菇。",
    "group": "forest",
-   "tris": 801,
-   "lod1Tris": 255,
+   "tris": 900,
+   "lod1Tris": 300,
    "glow": false,
    "size": [
-    0.486,
-    0.791,
-    0.487
+    0.315,
+    0.58,
+    0.305
    ],
    "base": -0.06,
    "collide": false,
@@ -497,18 +497,18 @@
    ],
    "desc": "被砍断的老树桩，断面是浅色年轮。",
    "group": "forest",
-   "tris": 567,
-   "lod1Tris": 181,
+   "tris": 2400,
+   "lod1Tris": 800,
    "glow": false,
    "size": [
-    1.965,
-    1.174,
-    1.821
+    2.297,
+    1.05,
+    1.746
    ],
    "base": -0.06,
    "collide": {
-    "r": 0.64,
-    "h": 1.12
+    "r": 0.79,
+    "h": 1
    },
    "material": {},
    "scale": [
@@ -529,13 +529,13 @@
    ],
    "desc": "S 形树干、外张的板根和一大团云朵状树冠的阔叶树。",
    "group": "forest",
-   "tris": 1736,
-   "lod1Tris": 360,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    4.732,
-    5.332,
-    4.005
+    5.123,
+    6,
+    4.856
    ],
    "base": -0.18,
    "collide": {
@@ -560,13 +560,13 @@
    ],
    "desc": "树干笔直高挑、树冠是竖长椭圆的深绿大树。",
    "group": "forest",
-   "tris": 1736,
-   "lod1Tris": 340,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    3.91,
-    6.275,
-    3.734
+    2.943,
+    6.3,
+    2.767
    ],
    "base": -0.18,
    "collide": {
@@ -592,13 +592,13 @@
    ],
    "desc": "枝条向四周铺开、开满粉白花朵的花树。",
    "group": "forest",
-   "tris": 1736,
-   "lod1Tris": 360,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    4.623,
-    5.094,
-    4.067
+    2.904,
+    5.9,
+    2.951
    ],
    "base": -0.18,
    "collide": {
@@ -624,13 +624,13 @@
    ],
    "desc": "一小丛宽叶青草。",
    "group": "shared",
-   "tris": 448,
-   "lod1Tris": 43,
+   "tris": 84,
+   "lod1Tris": 32,
    "glow": false,
    "size": [
-    0.356,
-    0.368,
-    0.408
+    0.541,
+    0.397,
+    0.518
    ],
    "base": -0.06,
    "collide": false,
@@ -654,13 +654,13 @@
    ],
    "desc": "更高的细叶草，草尖偏黄绿。",
    "group": "shared",
-   "tris": 364,
+   "tris": 98,
    "lod1Tris": 43,
    "glow": false,
    "size": [
-    0.543,
-    0.667,
-    0.775
+    0.655,
+    0.551,
+    0.611
    ],
    "base": -0.06,
    "collide": false,
@@ -682,18 +682,18 @@
    ],
    "desc": "从冻土里斜插出来的几支淡蓝冰晶。",
    "group": "snow",
-   "tris": 288,
-   "lod1Tris": 120,
+   "tris": 2424,
+   "lod1Tris": 824,
    "glow": true,
    "size": [
-    0.998,
-    1.947,
-    1.59
+    0.865,
+    1.95,
+    0.617
    ],
    "base": -0.06,
    "collide": {
-    "r": 0.58,
-    "h": 2.25
+    "r": 0.32,
+    "h": 1.85
    },
    "material": {
     "roughness": 0.22,
@@ -717,27 +717,27 @@
    ],
    "desc": "一座横跨小径的风化石拱，顶上长满青苔。",
    "group": "landmark",
-   "tris": 1942,
-   "lod1Tris": 170,
+   "tris": 700,
+   "lod1Tris": 250,
    "glow": false,
    "size": [
-    9.425,
-    6.34,
-    1.957
+    10.455,
+    6.2,
+    3.292
    ],
    "base": -0.06,
    "collide": [
     {
-     "x": 3.25,
+     "x": -3.76,
      "z": 0,
-     "r": 0.82,
-     "h": 4.5
+     "r": 1.45,
+     "h": 5.7
     },
     {
-     "x": -3.25,
+     "x": 3.76,
      "z": 0,
-     "r": 0.82,
-     "h": 4.5
+     "r": 1.45,
+     "h": 5.7
     }
    ],
    "material": {},
@@ -758,13 +758,13 @@
    ],
    "desc": "一人多高的发光冰晶巨簇，是雪原上的路标。",
    "group": "landmark",
-   "tris": 532,
-   "lod1Tris": 185,
+   "tris": 2424,
+   "lod1Tris": 824,
    "glow": true,
    "size": [
-    2.404,
-    5.998,
-    2.6
+    6.669,
+    6,
+    5.074
    ],
    "base": -0.06,
    "collide": {
@@ -793,15 +793,15 @@
    ],
    "desc": "要好几只史莱姆才抱得住的古树，树冠像一座绿色小山。",
    "group": "landmark",
-   "tris": 1736,
-   "lod1Tris": 594,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    9.977,
-    11.842,
-    9.254
+    11.875,
+    11.4,
+    11.256
    ],
-   "base": -0.527,
+   "base": 0,
    "collide": {
     "r": 1.15,
     "h": 9.5
@@ -812,7 +812,7 @@
     1
    ],
    "castShadow": true,
-   "sink": 0.0,
+   "sink": 0,
    "farCut": 80
   },
   "landmark_giant_mushroom": {
@@ -824,13 +824,13 @@
    ],
    "desc": "沼泽中央那株会发光的巨型母菌，菌盖大得能躲雨。",
    "group": "landmark",
-   "tris": 1734,
-   "lod1Tris": 387,
+   "tris": 876,
+   "lod1Tris": 284,
    "glow": true,
    "size": [
-    6.24,
-    6.054,
-    6.216
+    5.428,
+    6.05,
+    5.296
    ],
    "base": -0.06,
    "collide": {
@@ -855,13 +855,13 @@
    ],
    "desc": "半埋在沙里的赭红砂岩方尖碑。",
    "group": "landmark",
-   "tris": 224,
-   "lod1Tris": 52,
+   "tris": 152,
+   "lod1Tris": 50,
    "glow": false,
    "size": [
-    2.244,
-    6.42,
-    2.203
+    2.36,
+    5.88,
+    2.36
    ],
    "base": -0.06,
    "collide": {
@@ -887,13 +887,13 @@
    ],
    "desc": "沙滩上并排立着的两道灰白鲸骨拱门。",
    "group": "landmark",
-   "tris": 1080,
-   "lod1Tris": 257,
+   "tris": 2400,
+   "lod1Tris": 736,
    "glow": false,
    "size": [
-    4.84,
-    5.114,
-    3.177
+    3.975,
+    2.858,
+    4.304
    ],
    "base": -0.06,
    "collide": [
@@ -940,13 +940,13 @@
    ],
    "desc": "一座还在冒着橙红熔光的熄火山喷口。",
    "group": "landmark",
-   "tris": 756,
-   "lod1Tris": 202,
+   "tris": 528,
+   "lod1Tris": 182,
    "glow": true,
    "size": [
-    4.622,
-    2.67,
-    4.694
+    6.384,
+    3.31,
+    5.877
    ],
    "base": -0.06,
    "collide": {
@@ -972,13 +972,13 @@
    ],
    "desc": "贴地的一大团绿叶，顶上开满星星点点的黄花。",
    "group": "meadow",
-   "tris": 676,
-   "lod1Tris": 36,
+   "tris": 610,
+   "lod1Tris": 235,
    "glow": false,
    "size": [
-    2.1,
-    1.616,
-    1.68
+    1.472,
+    1.128,
+    1.572
    ],
    "base": -0.06,
    "collide": false,
@@ -1000,13 +1000,13 @@
    ],
    "desc": "树干分叉后摊开成一顶扁平伞状树冠的草原大树。",
    "group": "meadow",
-   "tris": 1736,
-   "lod1Tris": 555,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    4.279,
-    4.265,
-    3.667
+    4.337,
+    5.2,
+    4.113
    ],
    "base": -0.18,
    "collide": {
@@ -1033,15 +1033,15 @@
    ],
    "desc": "树干向一侧弯过去、顶端一蓬羽叶和几颗椰子的椰子树。",
    "group": "beach",
-   "tris": 3128,
-   "lod1Tris": 420,
+   "tris": 1574,
+   "lod1Tris": 433,
    "glow": false,
    "size": [
-    6.014,
-    6.599,
-    5.266
+    4.712,
+    6.133,
+    4.086
    ],
-   "base": -0.323,
+   "base": -0.2,
    "collide": {
     "r": 0.36,
     "h": 6.2
@@ -1065,15 +1065,15 @@
    ],
    "desc": "矮一些、树干弯得更厉害的椰子树。",
    "group": "beach",
-   "tris": 2536,
-   "lod1Tris": 354,
+   "tris": 1682,
+   "lod1Tris": 493,
    "glow": false,
    "size": [
-    4.833,
-    4.814,
-    4.015
+    4.97,
+    6.905,
+    4.929
    ],
-   "base": -0.321,
+   "base": -0.2,
    "collide": {
     "r": 0.32,
     "h": 4.4
@@ -1101,13 +1101,13 @@
    ],
    "desc": "几块挤在一起的小碎石。",
    "group": "shared",
-   "tris": 80,
-   "lod1Tris": 40,
+   "tris": 320,
+   "lod1Tris": 118,
    "glow": false,
    "size": [
-    1.02,
-    0.288,
-    0.721
+    0.973,
+    0.34,
+    0.846
    ],
    "base": -0.06,
    "collide": false,
@@ -1131,18 +1131,18 @@
    ],
    "desc": "圆润的灰绿巨石，顶面覆着一层薄苔。",
    "group": "shared",
-   "tris": 292,
-   "lod1Tris": 92,
+   "tris": 320,
+   "lod1Tris": 98,
    "glow": false,
    "size": [
-    1.617,
-    0.68,
-    1.408
+    1.334,
+    0.78,
+    1.045
    ],
    "base": -0.06,
    "collide": {
-    "r": 0.72,
-    "h": 1.05
+    "r": 0.47,
+    "h": 0.74
    },
    "material": {},
    "scale": [
@@ -1165,18 +1165,18 @@
    ],
    "desc": "棱角分明的灰色岩块，切面像被劈过。",
    "group": "shared",
-   "tris": 172,
-   "lod1Tris": 54,
+   "tris": 320,
+   "lod1Tris": 118,
    "glow": false,
    "size": [
-    1.897,
-    0.797,
-    1.469
+    1.405,
+    0.92,
+    1.241
    ],
    "base": -0.06,
    "collide": {
-    "r": 0.78,
-    "h": 1.18
+    "r": 0.56,
+    "h": 0.87
    },
    "material": {},
    "scale": [
@@ -1199,18 +1199,18 @@
    ],
    "desc": "叠了三层的扁平石板。",
    "group": "shared",
-   "tris": 160,
-   "lod1Tris": 50,
+   "tris": 320,
+   "lod1Tris": 124,
    "glow": false,
    "size": [
-    2.126,
-    1.247,
-    1.582
+    3.181,
+    1.18,
+    2.694
    ],
    "base": -0.06,
    "collide": {
-    "r": 1.02,
-    "h": 1.18
+    "r": 1.21,
+    "h": 1.12
    },
    "material": {},
    "scale": [
@@ -1231,13 +1231,13 @@
    ],
    "desc": "低矮密实的阔叶灌木。",
    "group": "shared",
-   "tris": 692,
-   "lod1Tris": 52,
+   "tris": 610,
+   "lod1Tris": 202,
    "glow": false,
    "size": [
-    2.1,
-    1.616,
-    1.68
+    1.626,
+    1.044,
+    1.632
    ],
    "base": -0.06,
    "collide": false,
@@ -1259,13 +1259,13 @@
    ],
    "desc": "落光了叶子的灰白枯树，枝条向天空张开。",
    "group": "snow",
-   "tris": 3208,
-   "lod1Tris": 1026,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    4.278,
-    4.759,
-    2.864
+    2.014,
+    5,
+    1.006
    ],
    "base": -0.18,
    "collide": {
@@ -1290,15 +1290,15 @@
    ],
    "desc": "层叠锥形树冠的针叶杉，每层托着一道厚雪。",
    "group": "snow",
-   "tris": 322,
-   "lod1Tris": 94,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    3.726,
-    7.816,
-    3.474
+    3.881,
+    7.8,
+    3.949
    ],
-   "base": -0.352,
+   "base": -0.2,
    "collide": {
     "r": 0.4,
     "h": 6.2
@@ -1321,15 +1321,15 @@
    ],
    "desc": "矮壮的三层小冷杉。",
    "group": "snow",
-   "tris": 259,
-   "lod1Tris": 74,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    2.916,
-    4.896,
-    2.793
+    2.093,
+    5.6,
+    1.899
    ],
-   "base": -0.353,
+   "base": -0.2,
    "collide": {
     "r": 0.34,
     "h": 3.4
@@ -1352,15 +1352,15 @@
    ],
    "desc": "高耸的五层雪松。",
    "group": "snow",
-   "tris": 385,
-   "lod1Tris": 114,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    4.027,
-    8.919,
-    3.905
+    4.18,
+    8.4,
+    4.252
    ],
-   "base": -0.352,
+   "base": -0.2,
    "collide": {
     "r": 0.42,
     "h": 7.6
@@ -1383,18 +1383,18 @@
    ],
    "desc": "顶面积着厚雪的蓝灰色岩石。",
    "group": "snow",
-   "tris": 420,
-   "lod1Tris": 133,
+   "tris": 320,
+   "lod1Tris": 98,
    "glow": false,
    "size": [
-    1.795,
-    1.135,
-    1.473
+    2.025,
+    1.15,
+    1.624
    ],
    "base": -0.06,
    "collide": {
-    "r": 0.86,
-    "h": 1.18
+    "r": 0.73,
+    "h": 1.09
    },
    "material": {},
    "scale": [
@@ -1414,13 +1414,13 @@
    ],
    "desc": "浮在水面的几片睡莲叶。",
    "group": "swamp",
-   "tris": 272,
-   "lod1Tris": 86,
+   "tris": 792,
+   "lod1Tris": 248,
    "glow": false,
    "size": [
-    1.303,
-    0.235,
-    1.209
+    0.867,
+    0.16,
+    0.861
    ],
    "base": -0.06,
    "collide": false,
@@ -1442,18 +1442,18 @@
    ],
    "desc": "裹满厚苔的湿石头。",
    "group": "swamp",
-   "tris": 598,
-   "lod1Tris": 190,
+   "tris": 320,
+   "lod1Tris": 108,
    "glow": false,
    "size": [
-    1.669,
-    0.625,
-    1.362
+    1.434,
+    0.78,
+    1.219
    ],
    "base": -0.06,
    "collide": {
-    "r": 0.82,
-    "h": 1.05
+    "r": 0.55,
+    "h": 0.74
    },
    "material": {},
    "scale": [
@@ -1473,13 +1473,13 @@
    ],
    "desc": "伞盖青绿、菌褶会发光的高大真菌。",
    "group": "swamp",
-   "tris": 667,
-   "lod1Tris": 194,
+   "tris": 876,
+   "lod1Tris": 284,
    "glow": true,
    "size": [
-    2.213,
-    3.67,
-    2.165
+    2.416,
+    2.693,
+    2.358
    ],
    "base": -0.06,
    "collide": {
@@ -1504,13 +1504,13 @@
    ],
    "desc": "菌褶透着暖琥珀光的小蘑菇。",
    "group": "swamp",
-   "tris": 627,
-   "lod1Tris": 184,
+   "tris": 876,
+   "lod1Tris": 274,
    "glow": true,
    "size": [
-    1.188,
-    2.056,
-    1.163
+    1.933,
+    2.291,
+    1.886
    ],
    "base": -0.06,
    "collide": {
@@ -1536,13 +1536,13 @@
    ],
    "desc": "一丛宽叶芦苇，几根直挺的茎顶着褐色的蒲棒和一枝芦花。",
    "group": "swamp",
-   "tris": 820,
-   "lod1Tris": 95,
+   "tris": 664,
+   "lod1Tris": 225,
    "glow": false,
    "size": [
-    0.704,
-    2.26,
-    0.542
+    1.79,
+    2.024,
+    1.666
    ],
    "base": -0.06,
    "collide": false,
@@ -1564,13 +1564,13 @@
    ],
    "desc": "没有叶子、枝干扭曲发黑的沼泽枯木。",
    "group": "swamp",
-   "tris": 3208,
-   "lod1Tris": 1026,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    4.278,
-    4.759,
-    2.864
+    3.44,
+    4.8,
+    2.325
    ],
    "base": -0.18,
    "collide": {
@@ -1595,13 +1595,13 @@
    ],
    "desc": "树冠像一把撑开的绿伞，伞沿垂下一帘帘细长的枝叶。",
    "group": "swamp",
-   "tris": 6832,
-   "lod1Tris": 434,
+   "tris": 4502,
+   "lod1Tris": 1584,
    "glow": false,
    "size": [
-    4.842,
-    4.74,
-    4.154
+    2.408,
+    5.4,
+    4.299
    ],
    "base": -0.2,
    "collide": {
@@ -1626,18 +1626,18 @@
    ],
    "desc": "五六根高矮不齐的六棱玄武岩石柱挤在一起。",
    "group": "volcanic",
-   "tris": 288,
-   "lod1Tris": 90,
+   "tris": 320,
+   "lod1Tris": 93,
    "glow": false,
    "size": [
-    1.25,
-    2.447,
-    1.354
+    1.243,
+    2.45,
+    1.131
    ],
    "base": -0.06,
    "collide": {
-    "r": 1.0,
-    "h": 2.65
+    "r": 0.51,
+    "h": 2.33
    },
    "material": {},
    "scale": [
@@ -1657,13 +1657,13 @@
    ],
    "desc": "被烧焦的枯树，树干的裂缝里还透着橙红的余烬。",
    "group": "volcanic",
-   "tris": 3384,
-   "lod1Tris": 292,
+   "tris": 5064,
+   "lod1Tris": 1830,
    "glow": true,
    "size": [
-    3.353,
-    4.684,
-    3.76
+    3.354,
+    4.68,
+    2.266
    ],
    "base": -0.18,
    "collide": {
@@ -1688,18 +1688,18 @@
    ],
    "desc": "几支乌黑发亮的黑曜石尖晶从地上斜插出来。",
    "group": "volcanic",
-   "tris": 288,
-   "lod1Tris": 88,
+   "tris": 2400,
+   "lod1Tris": 800,
    "glow": false,
    "size": [
-    0.998,
-    1.947,
-    1.59
+    2.022,
+    2.05,
+    2.006
    ],
    "base": -0.06,
    "collide": {
-    "r": 0.76,
-    "h": 2.45
+    "r": 0.9,
+    "h": 1.95
    },
    "material": {
     "roughness": 0.28,
@@ -1722,18 +1722,18 @@
    ],
    "desc": "多棱的深灰熔岩块，脚边淌着一小滩发光的熔岩。",
    "group": "volcanic",
-   "tris": 210,
-   "lod1Tris": 91,
+   "tris": 384,
+   "lod1Tris": 156,
    "glow": true,
    "size": [
-    1.535,
-    1.022,
-    1.27
+    1.621,
+    1.05,
+    1.558
    ],
    "base": -0.06,
    "collide": {
-    "r": 0.82,
-    "h": 1.28
+    "r": 0.7,
+    "h": 1
    },
    "material": {},
    "scale": [
@@ -1753,18 +1753,18 @@
    ],
    "desc": "圆冠阔叶树，粗壮树干向上收分，冠层由数团叶球叠成。",
    "group": "forest",
-   "tris": 530,
-   "lod1Tris": 148,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    5.352,
-    7.0,
-    5.47
+    5.464,
+    6.4,
+    5.18
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
     "r": 1.31,
-    "h": 7.0
+    "h": 7
    },
    "material": {},
    "scale": [
@@ -1785,15 +1785,15 @@
    ],
    "desc": "冠幅更宽的阔叶树，主干短，叶团向四周铺开。",
    "group": "forest",
-   "tris": 636,
-   "lod1Tris": 178,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    6.909,
-    8.5,
-    5.941
+    2.803,
+    6,
+    2.635
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
     "r": 1.66,
     "h": 8.5
@@ -1817,18 +1817,18 @@
    ],
    "desc": "高大阔叶树，三层叶团层叠，远看有清楚的塔形剪影。",
    "group": "forest",
-   "tris": 1364,
-   "lod1Tris": 381,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    9.419,
-    11.0,
-    8.099
+    4.952,
+    5.8,
+    4.694
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
     "r": 2.26,
-    "h": 11.0
+    "h": 11
    },
    "material": {},
    "scale": [
@@ -1850,18 +1850,18 @@
    ],
    "desc": "中等高度的阔叶树，冠层偏圆，适合林缘。",
    "group": "meadow",
-   "tris": 1351,
-   "lod1Tris": 378,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    4.536,
-    8.0,
-    5.174
+    3.036,
+    6.5,
+    2.855
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
     "r": 1.24,
-    "h": 8.0
+    "h": 8
    },
    "material": {},
    "scale": [
@@ -1883,18 +1883,18 @@
    ],
    "desc": "细高白桦，枝叶疏朗，成片时透光。",
    "group": "meadow",
-   "tris": 1704,
-   "lod1Tris": 477,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    4.286,
-    9.0,
-    6.245
+    3.249,
+    6.6,
+    3.301
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
     "r": 1.5,
-    "h": 9.0
+    "h": 9
    },
    "material": {},
    "scale": [
@@ -1915,18 +1915,18 @@
    ],
    "desc": "短干宽冠的枫树，叶团分三层，色偏黄绿。",
    "group": "meadow",
-   "tris": 1584,
-   "lod1Tris": 443,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    3.32,
-    9.0,
-    4.066
+    8.222,
+    6.8,
+    5.639
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
     "r": 0.98,
-    "h": 9.0
+    "h": 9
    },
    "material": {},
    "scale": [
@@ -1947,15 +1947,15 @@
    ],
    "desc": "矮壮枫树，冠层低垂，适合草甸点缀。",
    "group": "meadow",
-   "tris": 1351,
-   "lod1Tris": 378,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    4.252,
-    7.5,
-    4.85
+    4.014,
+    6.2,
+    4.079
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
     "r": 1.16,
     "h": 7.5
@@ -1979,18 +1979,18 @@
    ],
    "desc": "高瘦银杏，叶团集中在顶部，剪影收束。",
    "group": "meadow",
-   "tris": 1730,
-   "lod1Tris": 483,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    4.232,
-    11.0,
-    4.758
+    3.28,
+    6.6,
+    2.959
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
     "r": 1.14,
-    "h": 11.0
+    "h": 11
    },
    "material": {},
    "scale": [
@@ -2011,18 +2011,18 @@
    ],
    "desc": "极高的银杏，树干细长，顶部一小簇叶团。",
    "group": "meadow",
-   "tris": 1734,
-   "lod1Tris": 485,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    3.081,
-    13.0,
-    5.018
+    2.932,
+    5.9,
+    2.646
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
     "r": 1.2,
-    "h": 13.0
+    "h": 13
    },
    "material": {},
    "scale": [
@@ -2044,18 +2044,18 @@
    ],
    "desc": "圆锥形针叶树，三层锥冠，顶部收尖。",
    "group": "snow",
-   "tris": 404,
-   "lod1Tris": 113,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    3.045,
-    8.0,
-    3.04
+    3.682,
+    7.4,
+    3.746
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
     "r": 0.73,
-    "h": 8.0
+    "h": 8
    },
    "material": {},
    "scale": [
@@ -2076,18 +2076,18 @@
    ],
    "desc": "高瘦针叶树，冠层窄，适合雪线密林。",
    "group": "snow",
-   "tris": 522,
-   "lod1Tris": 146,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    4.078,
-    11.0,
-    3.597
+    2.467,
+    6.6,
+    2.238
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
     "r": 0.98,
-    "h": 11.0
+    "h": 11
    },
    "material": {},
    "scale": [
@@ -2108,18 +2108,18 @@
    ],
    "desc": "冠幅较宽的针叶树，锥冠分节明显。",
    "group": "snow",
-   "tris": 1566,
-   "lod1Tris": 438,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    5.465,
-    10.0,
-    4.978
+    3.881,
+    7.8,
+    3.949
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
     "r": 1.31,
-    "h": 10.0
+    "h": 10
    },
    "material": {},
    "scale": [
@@ -2140,18 +2140,18 @@
    ],
    "desc": "冠层覆雪的针叶树，顶部偏白。",
    "group": "snow",
-   "tris": 1681,
-   "lod1Tris": 470,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    5.042,
-    10.0,
-    5.491
+    3.682,
+    7.4,
+    3.746
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
     "r": 1.32,
-    "h": 10.0
+    "h": 10
    },
    "material": {},
    "scale": [
@@ -2172,18 +2172,18 @@
    ],
    "desc": "窄冠阔叶树，叶团小而密，适应雪原。",
    "group": "snow",
-   "tris": 1672,
-   "lod1Tris": 468,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    3.303,
-    9.0,
-    4.045
+    2.849,
+    6.1,
+    2.679
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
     "r": 0.97,
-    "h": 9.0
+    "h": 9
    },
    "material": {},
    "scale": [
@@ -2204,15 +2204,15 @@
    ],
    "desc": "覆雪的枯树，枝干裸露，剪影嶙峋。",
    "group": "snow",
-   "tris": 1798,
-   "lod1Tris": 503,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    2.587,
-    5.492,
-    5.25
+    2.094,
+    5.2,
+    1.046
    ],
-   "base": 0.008,
+   "base": -0.12,
    "collide": {
     "r": 1.26,
     "h": 5.49
@@ -2237,15 +2237,15 @@
    ],
    "desc": "无叶枯树，主干分叉成数根粗枝。",
    "group": "volcanic",
-   "tris": 936,
-   "lod1Tris": 261,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    4.622,
-    6.5,
-    2.565
+    3.726,
+    5.2,
+    2.518
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
     "r": 1.11,
     "h": 6.5
@@ -2269,18 +2269,18 @@
    ],
    "desc": "细高枯木，枝条稀少，适合焦土。",
    "group": "volcanic",
-   "tris": 448,
-   "lod1Tris": 125,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    2.258,
-    7.0,
-    0.839
+    1.933,
+    4.8,
+    0.966
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
     "r": 0.54,
-    "h": 7.0
+    "h": 7
    },
    "material": {},
    "scale": [
@@ -2302,18 +2302,18 @@
    ],
    "desc": "矮壮枯木，断枝粗短，底部有残根。",
    "group": "volcanic",
-   "tris": 1424,
-   "lod1Tris": 398,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    2.206,
-    6.0,
-    3.137
+    3.153,
+    4.4,
+    2.131
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
     "r": 0.75,
-    "h": 6.0
+    "h": 6
    },
    "material": {},
    "scale": [
@@ -2334,18 +2334,18 @@
    ],
    "desc": "垂枝柳树，枝条向下披散，冠层贴地。",
    "group": "swamp",
-   "tris": 1044,
-   "lod1Tris": 292,
+   "tris": 4502,
+   "lod1Tris": 1584,
    "glow": false,
    "size": [
-    3.923,
-    7.0,
-    5.906
+    2.854,
+    6.4,
+    5.096
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
     "r": 1.42,
-    "h": 7.0
+    "h": 7
    },
    "material": {},
    "scale": [
@@ -2366,18 +2366,18 @@
    ],
    "desc": "低矮垂柳，冠层几乎垂到地面，适合水边。",
    "group": "swamp",
-   "tris": 1624,
-   "lod1Tris": 454,
+   "tris": 4502,
+   "lod1Tris": 1584,
    "glow": false,
    "size": [
-    2.927,
-    7.0,
-    7.217
+    3.077,
+    6.9,
+    5.494
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
     "r": 1.73,
-    "h": 7.0
+    "h": 7
    },
    "material": {},
    "scale": [
@@ -2399,18 +2399,18 @@
    ],
    "desc": "细高竹丛，秆直节细，顶部小叶。",
    "group": "beach",
-   "tris": 644,
-   "lod1Tris": 180,
+   "tris": 4000,
+   "lod1Tris": 1400,
    "glow": false,
    "size": [
-    1.75,
-    9.0,
-    1.843
+    1.584,
+    7.4,
+    1.548
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
     "r": 0.44,
-    "h": 9.0
+    "h": 9
    },
    "material": {},
    "scale": [
@@ -2431,18 +2431,18 @@
    ],
    "desc": "矮竹丛，秆密而短，适合岸线。",
    "group": "beach",
-   "tris": 492,
-   "lod1Tris": 137,
+   "tris": 4000,
+   "lod1Tris": 1400,
    "glow": false,
    "size": [
-    1.312,
-    6.0,
-    1.389
+    1.593,
+    6.8,
+    1.752
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
     "r": 0.33,
-    "h": 6.0
+    "h": 6
    },
    "material": {},
    "scale": [
@@ -2464,18 +2464,18 @@
    ],
    "desc": "粉色冠层的樱树，冠幅宽而低。",
    "group": "beach",
-   "tris": 978,
-   "lod1Tris": 273,
+   "tris": 4961,
+   "lod1Tris": 1781,
    "glow": false,
    "size": [
-    5.293,
-    6.0,
-    5.293
+    7.724,
+    6.6,
+    6.096
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
     "r": 1.27,
-    "h": 6.0
+    "h": 6
    },
    "material": {},
    "scale": [
@@ -2497,18 +2497,18 @@
    ],
    "desc": "巨型古树，冠幅超过二十 BU，作为岛上的地标。",
    "group": "landmark",
-   "tris": 1748,
-   "lod1Tris": 489,
+   "tris": 5000,
+   "lod1Tris": 1800,
    "glow": false,
    "size": [
-    21.393,
-    22.0,
-    17.566
+    10.68,
+    10.6,
+    10.123
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
     "r": 5.13,
-    "h": 22.0
+    "h": 22
    },
    "material": {},
    "scale": [
@@ -2529,18 +2529,18 @@
    ],
    "desc": "圆钝的小卵石，散在路面上。",
    "group": "shared",
-   "tris": 84,
-   "lod1Tris": 23,
+   "tris": 320,
+   "lod1Tris": 122,
    "glow": false,
    "size": [
-    0.501,
-    0.45,
-    0.423
+    2.228,
+    1.45,
+    2.092
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.12,
-    "h": 0.45
+    "r": 0.94,
+    "h": 1.38
    },
    "material": {},
    "scale": [
@@ -2561,18 +2561,18 @@
    ],
    "desc": "略大的卵石，表面平缓。",
    "group": "shared",
-   "tris": 84,
-   "lod1Tris": 23,
+   "tris": 320,
+   "lod1Tris": 100,
    "glow": false,
    "size": [
-    0.8,
-    0.9,
-    0.826
+    2.131,
+    1.35,
+    1.776
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.2,
-    "h": 0.9
+    "r": 0.8,
+    "h": 1.28
    },
    "material": {},
    "scale": [
@@ -2593,18 +2593,18 @@
    ],
    "desc": "带棱面的块岩，主断面清晰。",
    "group": "shared",
-   "tris": 168,
-   "lod1Tris": 47,
+   "tris": 320,
+   "lod1Tris": 106,
    "glow": false,
    "size": [
-    1.397,
-    1.5,
-    1.3
+    2.237,
+    1.15,
+    1.939
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.34,
-    "h": 1.5
+    "r": 0.87,
+    "h": 1.09
    },
    "material": {},
    "scale": [
@@ -2626,18 +2626,18 @@
    ],
    "desc": "体积较大的块岩，两个断面合成一个坡。",
    "group": "forest",
-   "tris": 168,
-   "lod1Tris": 47,
+   "tris": 320,
+   "lod1Tris": 106,
    "glow": false,
    "size": [
-    2.581,
-    2.2,
-    2.563
+    1.6,
+    0.92,
+    1.342
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.62,
-    "h": 2.2
+    "r": 0.6,
+    "h": 0.87
    },
    "material": {},
    "scale": [
@@ -2660,17 +2660,17 @@
    "desc": "横向铺开的卧岩，适合草甸边缘。",
    "group": "meadow",
    "tris": 320,
-   "lod1Tris": 89,
+   "lod1Tris": 108,
    "glow": false,
    "size": [
-    3.338,
-    3.5,
-    2.731
+    2.35,
+    1.28,
+    1.954
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.8,
-    "h": 3.5
+    "r": 0.88,
+    "h": 1.22
    },
    "material": {},
    "scale": [
@@ -2692,18 +2692,18 @@
    ],
    "desc": "陡立的断崖岩块，上窄下宽。",
    "group": "snow",
-   "tris": 499,
-   "lod1Tris": 139,
+   "tris": 320,
+   "lod1Tris": 132,
    "glow": false,
    "size": [
-    6.063,
-    6.0,
-    6.717
+    2.575,
+    3.1,
+    2.226
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 1.61,
-    "h": 6.0
+    "r": 1,
+    "h": 2.95
    },
    "material": {},
    "scale": [
@@ -2724,18 +2724,18 @@
    ],
    "desc": "带层理的岩壁，侧面几乎垂直。",
    "group": "volcanic",
-   "tris": 500,
-   "lod1Tris": 140,
+   "tris": 320,
+   "lod1Tris": 92,
    "glow": false,
    "size": [
-    6.109,
-    5.5,
-    4.241
+    3.251,
+    2.8,
+    2.743
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 1.47,
-    "h": 5.5
+    "r": 1.23,
+    "h": 2.66
    },
    "material": {},
    "scale": [
@@ -2757,18 +2757,18 @@
    ],
    "desc": "覆着苔的湿岩，适合水边和林下。",
    "group": "swamp",
-   "tris": 128,
-   "lod1Tris": 35,
+   "tris": 320,
+   "lod1Tris": 120,
    "glow": false,
    "size": [
-    1.518,
-    1.6,
-    2.553
+    2.07,
+    1.32,
+    1.816
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.61,
-    "h": 1.6
+    "r": 0.82,
+    "h": 1.25
    },
    "material": {},
    "scale": [
@@ -2789,18 +2789,18 @@
    ],
    "desc": "低矮的小苔岩，半埋在泥里。",
    "group": "swamp",
-   "tris": 70,
-   "lod1Tris": 19,
+   "tris": 320,
+   "lod1Tris": 110,
    "glow": false,
    "size": [
-    0.562,
-    1.1,
-    0.54
+    2.994,
+    1.12,
+    2.446
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.13,
-    "h": 1.1
+    "r": 1.1,
+    "h": 1.06
    },
    "material": {},
    "scale": [
@@ -2821,18 +2821,18 @@
    ],
    "desc": "顶面积雪的岩石，雪盖与岩面分明。",
    "group": "snow",
-   "tris": 188,
-   "lod1Tris": 52,
+   "tris": 320,
+   "lod1Tris": 124,
    "glow": false,
    "size": [
-    1.674,
-    1.8,
-    2.815
+    2.038,
+    1.38,
+    1.969
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.68,
-    "h": 1.8
+    "r": 0.89,
+    "h": 1.31
    },
    "material": {},
    "scale": [
@@ -2853,18 +2853,18 @@
    ],
    "desc": "小块的积雪岩，适合雪原零散点缀。",
    "group": "snow",
-   "tris": 102,
-   "lod1Tris": 28,
+   "tris": 320,
+   "lod1Tris": 86,
    "glow": false,
    "size": [
-    0.592,
-    1.2,
-    0.569
+    2.295,
+    2.15,
+    1.925
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.14,
-    "h": 1.2
+    "r": 0.87,
+    "h": 2.04
    },
    "material": {},
    "scale": [
@@ -2886,18 +2886,18 @@
    ],
    "desc": "竖立的独立石柱，剪影细高。",
    "group": "meadow",
-   "tris": 223,
-   "lod1Tris": 62,
+   "tris": 320,
+   "lod1Tris": 127,
    "glow": false,
    "size": [
-    2.766,
-    6.0,
-    2.766
+    1.431,
+    3.1,
+    1.278
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.66,
-    "h": 6.0
+    "r": 0.58,
+    "h": 2.95
    },
    "material": {},
    "scale": [
@@ -2918,18 +2918,18 @@
    ],
    "desc": "矮壮的立石，底部宽厚。",
    "group": "volcanic",
-   "tris": 104,
-   "lod1Tris": 29,
+   "tris": 320,
+   "lod1Tris": 92,
    "glow": false,
    "size": [
-    3.27,
-    3.5,
-    3.093
+    1.426,
+    2.85,
+    1.348
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.78,
-    "h": 3.5
+    "r": 0.61,
+    "h": 2.71
    },
    "material": {},
    "scale": [
@@ -2950,18 +2950,18 @@
    ],
    "desc": "倾斜的风蚀立石，适合旱地。",
    "group": "desert",
-   "tris": 128,
-   "lod1Tris": 35,
+   "tris": 320,
+   "lod1Tris": 116,
    "glow": false,
    "size": [
-    3.606,
-    3.8,
-    6.064
+    1.59,
+    2.55,
+    1.276
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 1.46,
-    "h": 3.8
+    "r": 0.57,
+    "h": 2.42
    },
    "material": {},
    "scale": [
@@ -2982,18 +2982,18 @@
    ],
    "desc": "带色带的风蚀岩，地层颜色分明。",
    "group": "desert",
-   "tris": 342,
-   "lod1Tris": 95,
+   "tris": 320,
+   "lod1Tris": 130,
    "glow": false,
    "size": [
-    2.569,
-    1.8,
-    2.381
+    2.71,
+    2.3,
+    2.143
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.62,
-    "h": 1.8
+    "r": 0.96,
+    "h": 2.18
    },
    "material": {},
    "scale": [
@@ -3015,19 +3015,29 @@
    ],
    "desc": "天然石拱，两面通透，可作地标。",
    "group": "landmark",
-   "tris": 798,
-   "lod1Tris": 223,
+   "tris": 700,
+   "lod1Tris": 214,
    "glow": false,
    "size": [
-    5.118,
-    4.953,
-    1.23
+    8.045,
+    4.8,
+    2.546
    ],
-   "base": 0.024,
-   "collide": {
-    "r": 1.23,
-    "h": 4.95
-   },
+   "base": -0.12,
+   "collide": [
+    {
+     "x": -2.9,
+     "z": 0,
+     "r": 1.12,
+     "h": 4.42
+    },
+    {
+     "x": 2.9,
+     "z": 0,
+     "r": 1.12,
+     "h": 4.42
+    }
+   ],
    "material": {},
    "scale": [
     0.85,
@@ -3047,15 +3057,15 @@
    ],
    "desc": "紧凑的圆冠灌丛。",
    "group": "shared",
-   "tris": 168,
-   "lod1Tris": 47,
+   "tris": 610,
+   "lod1Tris": 235,
    "glow": false,
    "size": [
-    1.8,
-    1.142,
-    1.8
+    1.472,
+    1.128,
+    1.572
    ],
-   "base": 0.0,
+   "base": -0.06,
    "collide": false,
    "material": {},
    "scale": [
@@ -3076,15 +3086,15 @@
    ],
    "desc": "横向铺开的灌丛，冠层分块。",
    "group": "meadow",
-   "tris": 476,
-   "lod1Tris": 132,
+   "tris": 610,
+   "lod1Tris": 202,
    "glow": false,
    "size": [
-    2.2,
-    1.248,
-    1.88
+    1.774,
+    1.255,
+    1.845
    ],
-   "base": 0.0,
+   "base": -0.06,
    "collide": false,
    "material": {},
    "scale": [
@@ -3106,15 +3116,15 @@
    ],
    "desc": "体量更大的灌丛，适合林缘。",
    "group": "forest",
-   "tris": 272,
-   "lod1Tris": 76,
+   "tris": 610,
+   "lod1Tris": 202,
    "glow": false,
    "size": [
-    2.4,
-    1.109,
-    2.4
+    1.626,
+    1.044,
+    1.632
    ],
-   "base": 0.0,
+   "base": -0.06,
    "collide": false,
    "material": {},
    "scale": [
@@ -3136,15 +3146,15 @@
    ],
    "desc": "枝叶疏朗的灌丛，透光。",
    "group": "meadow",
-   "tris": 284,
-   "lod1Tris": 78,
+   "tris": 610,
+   "lod1Tris": 212,
    "glow": false,
    "size": [
-    2.2,
-    1.062,
-    1.859
+    1.47,
+    1.076,
+    1.516
    ],
-   "base": 0.0,
+   "base": -0.06,
    "collide": false,
    "material": {},
    "scale": [
@@ -3165,15 +3175,15 @@
    ],
    "desc": "低矮贴地的灌丛。",
    "group": "shared",
-   "tris": 364,
-   "lod1Tris": 101,
+   "tris": 610,
+   "lod1Tris": 198,
    "glow": false,
    "size": [
-    1.258,
-    1.176,
-    1.6
+    1.804,
+    1.205,
+    1.77
    ],
-   "base": 0.0,
+   "base": -0.06,
    "collide": false,
    "material": {},
    "scale": [
@@ -3195,15 +3205,15 @@
    ],
    "desc": "结着浆果的灌丛，果实颜色点缀冠层。",
    "group": "meadow",
-   "tris": 478,
-   "lod1Tris": 133,
+   "tris": 1582,
+   "lod1Tris": 524,
    "glow": false,
    "size": [
-    1.5,
-    1.266,
-    1.487
+    1.68,
+    1.162,
+    1.568
    ],
-   "base": 0.0,
+   "base": -0.06,
    "collide": false,
    "material": {},
    "scale": [
@@ -3224,15 +3234,15 @@
    ],
    "desc": "覆雪的灌丛，顶部偏白。",
    "group": "snow",
-   "tris": 460,
-   "lod1Tris": 128,
+   "tris": 610,
+   "lod1Tris": 232,
    "glow": false,
    "size": [
-    1.254,
-    1.157,
-    1.6
+    1.672,
+    1.16,
+    1.644
    ],
-   "base": 0.0,
+   "base": -0.06,
    "collide": false,
    "material": {},
    "scale": [
@@ -3254,15 +3264,15 @@
    ],
    "desc": "贴地散开的蕨，叶片向外铺。",
    "group": "forest",
-   "tris": 288,
-   "lod1Tris": 79,
+   "tris": 96,
+   "lod1Tris": 29,
    "glow": false,
    "size": [
-    1.4,
-    0.416,
-    1.314
+    0.957,
+    0.375,
+    1.019
    ],
-   "base": 0.0,
+   "base": -0.06,
    "collide": false,
    "material": {},
    "scale": [
@@ -3283,15 +3293,15 @@
    ],
    "desc": "低矮的蕨丛，适合湿地林下。",
    "group": "swamp",
-   "tris": 288,
-   "lod1Tris": 80,
+   "tris": 120,
+   "lod1Tris": 49,
    "glow": false,
    "size": [
-    1.2,
-    0.357,
-    1.126
+    1.216,
+    0.456,
+    1.291
    ],
-   "base": 0.0,
+   "base": -0.06,
    "collide": false,
    "material": {},
    "scale": [
@@ -3312,15 +3322,15 @@
    ],
    "desc": "成束的野草，叶尖外弯。",
    "group": "shared",
-   "tris": 132,
-   "lod1Tris": 36,
+   "tris": 84,
+   "lod1Tris": 32,
    "glow": false,
    "size": [
-    0.395,
-    0.9,
-    0.389
+    0.541,
+    0.397,
+    0.518
    ],
-   "base": 0.0,
+   "base": -0.06,
    "collide": false,
    "material": {},
    "scale": [
@@ -3341,15 +3351,15 @@
    ],
    "desc": "叶片更宽的低草，成片铺开。",
    "group": "meadow",
-   "tris": 200,
-   "lod1Tris": 56,
+   "tris": 98,
+   "lod1Tris": 43,
    "glow": false,
    "size": [
-    0.747,
-    0.6,
-    0.698
+    0.655,
+    0.551,
+    0.611
    ],
-   "base": 0.0,
+   "base": -0.06,
    "collide": false,
    "material": {},
    "scale": [
@@ -3371,15 +3381,15 @@
    ],
    "desc": "抽长的细草，风里会倒向一侧。",
    "group": "meadow",
-   "tris": 192,
-   "lod1Tris": 53,
+   "tris": 84,
+   "lod1Tris": 27,
    "glow": false,
    "size": [
-    0.29,
-    1.1,
-    0.404
+    0.718,
+    0.498,
+    0.476
    ],
-   "base": 0.0,
+   "base": -0.06,
    "collide": false,
    "material": {},
    "scale": [
@@ -3400,15 +3410,15 @@
    ],
    "desc": "成丛的芦苇，秆直而密。",
    "group": "swamp",
-   "tris": 162,
-   "lod1Tris": 45,
+   "tris": 330,
+   "lod1Tris": 104,
    "glow": false,
    "size": [
-    0.994,
-    1.6,
-    0.649
+    1.516,
+    1.697,
+    1.445
    ],
-   "base": 0.0,
+   "base": -0.06,
    "collide": false,
    "material": {},
    "scale": [
@@ -3430,15 +3440,15 @@
    ],
    "desc": "较矮的芦苇丛，适合浅水边。",
    "group": "swamp",
-   "tris": 200,
-   "lod1Tris": 56,
+   "tris": 664,
+   "lod1Tris": 225,
    "glow": false,
    "size": [
-    0.94,
-    1.2,
-    1.047
+    1.79,
+    2.024,
+    1.666
    ],
-   "base": 0.0,
+   "base": -0.06,
    "collide": false,
    "material": {},
    "scale": [
@@ -3459,15 +3469,15 @@
    ],
    "desc": "单枝野花，花头小而清楚。",
    "group": "shared",
-   "tris": 148,
-   "lod1Tris": 41,
+   "tris": 519,
+   "lod1Tris": 178,
    "glow": false,
    "size": [
-    0.284,
-    0.794,
-    0.285
+    0.6,
+    0.528,
+    0.651
    ],
-   "base": 0.0,
+   "base": -0.06,
    "collide": false,
    "material": {},
    "scale": [
@@ -3488,15 +3498,15 @@
    ],
    "desc": "成簇开放的花，花瓣分层。",
    "group": "meadow",
-   "tris": 200,
-   "lod1Tris": 56,
+   "tris": 519,
+   "lod1Tris": 177,
    "glow": false,
    "size": [
-    0.479,
-    0.804,
-    0.6
+    0.6,
+    0.55,
+    0.651
    ],
-   "base": 0.0,
+   "base": -0.06,
    "collide": false,
    "material": {},
    "scale": [
@@ -3518,15 +3528,15 @@
    ],
    "desc": "小小一朵的菇，伞盖薄。",
    "group": "forest",
-   "tris": 204,
-   "lod1Tris": 57,
+   "tris": 900,
+   "lod1Tris": 300,
    "glow": false,
    "size": [
-    0.221,
-    0.339,
+    0.228,
+    0.42,
     0.221
    ],
-   "base": 0.0,
+   "base": -0.06,
    "collide": false,
    "material": {},
    "scale": [
@@ -3547,15 +3557,15 @@
    ],
    "desc": "两三朵并生的菇。",
    "group": "forest",
-   "tris": 138,
-   "lod1Tris": 38,
+   "tris": 900,
+   "lod1Tris": 312,
    "glow": false,
    "size": [
-    0.403,
-    0.4,
-    0.393
+    0.642,
+    0.56,
+    0.559
    ],
-   "base": 0.0,
+   "base": -0.06,
    "collide": false,
    "material": {},
    "scale": [
@@ -3576,18 +3586,18 @@
    ],
    "desc": "单根冰晶柱，向上收尖。",
    "group": "snow",
-   "tris": 44,
-   "lod1Tris": 12,
+   "tris": 2400,
+   "lod1Tris": 800,
    "glow": false,
    "size": [
-    0.848,
-    1.4,
-    0.473
+    0.688,
+    1.55,
+    0.49
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.2,
-    "h": 1.4
+    "r": 0.32,
+    "h": 1.47
    },
    "material": {},
    "scale": [
@@ -3608,18 +3618,18 @@
    ],
    "desc": "数根晶体聚成一簇。",
    "group": "snow",
-   "tris": 220,
-   "lod1Tris": 61,
+   "tris": 2400,
+   "lod1Tris": 800,
    "glow": false,
    "size": [
-    2.442,
-    1.8,
-    2.202
+    1.945,
+    1.75,
+    1.48
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.59,
-    "h": 1.8
+    "r": 0.67,
+    "h": 1.66
    },
    "material": {},
    "scale": [
@@ -3641,18 +3651,18 @@
    ],
    "desc": "体量更大的晶簇，棱面更多。",
    "group": "snow",
-   "tris": 378,
-   "lod1Tris": 105,
+   "tris": 2400,
+   "lod1Tris": 800,
    "glow": false,
    "size": [
-    2.337,
-    2.4,
-    2.594
+    1.824,
+    1.85,
+    1.81
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.62,
-    "h": 2.4
+    "r": 0.81,
+    "h": 1.76
    },
    "material": {},
    "scale": [
@@ -3673,18 +3683,18 @@
    ],
    "desc": "锯断的老树桩，断面平整。",
    "group": "forest",
-   "tris": 232,
-   "lod1Tris": 64,
+   "tris": 2400,
+   "lod1Tris": 800,
    "glow": false,
    "size": [
-    1.3,
-    0.594,
-    0.986
+    1.86,
+    0.85,
+    1.414
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.31,
-    "h": 0.59
+    "r": 0.64,
+    "h": 0.81
    },
    "material": {},
    "scale": [
@@ -3706,18 +3716,18 @@
    ],
    "desc": "横倒的树干，一端带残根。",
    "group": "forest",
-   "tris": 944,
-   "lod1Tris": 264,
+   "tris": 2400,
+   "lod1Tris": 800,
    "glow": false,
    "size": [
-    3.902,
-    0.826,
-    1.056
+    0.579,
+    0.68,
+    2.35
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.94,
-    "h": 0.83
+    "r": 0.32,
+    "h": 0.65
    },
    "material": {},
    "scale": [
@@ -3739,14 +3749,14 @@
    "desc": "贴水的圆叶，边缘微翘。",
    "group": "swamp",
    "tris": 792,
-   "lod1Tris": 221,
+   "lod1Tris": 248,
    "glow": false,
    "size": [
-    1.1,
-    0.203,
-    1.093
+    0.759,
+    0.14,
+    0.754
    ],
-   "base": 0.0,
+   "base": -0.06,
    "collide": false,
    "material": {},
    "scale": [
@@ -3768,14 +3778,14 @@
    "desc": "更大的浮叶，叶面平展。",
    "group": "swamp",
    "tris": 1088,
-   "lod1Tris": 304,
+   "lod1Tris": 356,
    "glow": false,
    "size": [
-    1.0,
-    0.118,
-    0.996
+    1.354,
+    0.16,
+    1.349
    ],
-   "base": 0.0,
+   "base": -0.06,
    "collide": false,
    "material": {},
    "scale": [
@@ -3797,18 +3807,18 @@
    ],
    "desc": "低矮而极宽的巨型菌，伞盖铺开像屋顶。",
    "group": "landmark",
-   "tris": 138,
-   "lod1Tris": 38,
+   "tris": 3500,
+   "lod1Tris": 1200,
    "glow": false,
    "size": [
-    8.496,
-    5.0,
-    8.283
+    4.587,
+    2.85,
+    4.55
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
     "r": 2.04,
-    "h": 5.0
+    "h": 5
    },
    "material": {},
    "scale": [
@@ -3830,18 +3840,18 @@
    ],
    "desc": "细高巨菌，伞盖窄而高，剪影醒目。",
    "group": "landmark",
-   "tris": 598,
-   "lod1Tris": 167,
+   "tris": 3500,
+   "lod1Tris": 1200,
    "glow": false,
    "size": [
-    3.29,
-    12.0,
-    3.29
+    0.69,
+    2.55,
+    0.692
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
     "r": 0.79,
-    "h": 12.0
+    "h": 12
    },
    "material": {},
    "scale": [
@@ -3863,15 +3873,15 @@
    ],
    "desc": "垂下的藤蔓，叶片沿茎分布。",
    "group": "forest",
-   "tris": 200,
-   "lod1Tris": 56,
+   "tris": 800,
+   "lod1Tris": 247,
    "glow": false,
    "size": [
-    0.678,
+    0.673,
     1.4,
-    0.548
+    0.54
    ],
-   "base": 0.0,
+   "base": -0.06,
    "collide": false,
    "material": {},
    "scale": [
@@ -3892,18 +3902,18 @@
    ],
    "desc": "细长的单根晶柱。",
    "group": "snow",
-   "tris": 116,
-   "lod1Tris": 32,
+   "tris": 2400,
+   "lod1Tris": 800,
    "glow": false,
    "size": [
-    0.661,
-    1.8,
-    0.582
+    0.644,
+    1.45,
+    0.459
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.16,
-    "h": 1.8
+    "r": 0.32,
+    "h": 1.38
    },
    "material": {},
    "scale": [
@@ -3925,18 +3935,18 @@
    ],
    "desc": "数根晶体聚簇，棱面清楚。",
    "group": "snow",
-   "tris": 580,
-   "lod1Tris": 162,
+   "tris": 2400,
+   "lod1Tris": 800,
    "glow": false,
    "size": [
-    2.474,
-    2.2,
-    2.256
+    1.953,
+    1.95,
+    1.951
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.59,
-    "h": 2.2
+    "r": 0.88,
+    "h": 1.85
    },
    "material": {},
    "scale": [
@@ -3957,18 +3967,18 @@
    ],
    "desc": "较高的晶簇，向上散开。",
    "group": "snow",
-   "tris": 590,
-   "lod1Tris": 165,
+   "tris": 2400,
+   "lod1Tris": 800,
    "glow": false,
    "size": [
-    2.854,
-    3.2,
-    2.866
+    2.334,
+    2.1,
+    1.776
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.69,
-    "h": 3.2
+    "r": 0.8,
+    "h": 2
    },
    "material": {},
    "scale": [
@@ -3990,18 +4000,18 @@
    ],
    "desc": "扁平的矿石块，棱角分明。",
    "group": "volcanic",
-   "tris": 498,
-   "lod1Tris": 139,
+   "tris": 2400,
+   "lod1Tris": 800,
    "glow": false,
    "size": [
-    1.345,
-    1.0,
-    1.292
+    1.858,
+    1.35,
+    1.663
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.32,
-    "h": 1.0
+    "r": 0.75,
+    "h": 1.28
    },
    "material": {},
    "scale": [
@@ -4023,18 +4033,18 @@
    ],
    "desc": "横陈的长倒木，一端带根盘。",
    "group": "forest",
-   "tris": 634,
-   "lod1Tris": 177,
+   "tris": 2400,
+   "lod1Tris": 800,
    "glow": false,
    "size": [
-    8.375,
-    1.736,
-    1.214
+    4.438,
+    0.92,
+    0.655
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 2.01,
-    "h": 1.74
+    "r": 0.32,
+    "h": 0.87
    },
    "material": {},
    "scale": [
@@ -4056,17 +4066,17 @@
    ],
    "desc": "低头觅食的鹿，细腿支着圆润的躯干。",
    "group": "forest",
-   "tris": 2096,
-   "lod1Tris": 586,
+   "tris": 1824,
+   "lod1Tris": 630,
    "glow": false,
    "size": [
-    0.514,
+    0.498,
     1.55,
-    1.507
+    1.395
    ],
    "base": -0.06,
    "collide": {
-    "r": 0.51,
+    "r": 0.47,
     "h": 1.55
    },
    "material": {},
@@ -4089,17 +4099,17 @@
    ],
    "desc": "尾巴蓬松的狐狸，常在雪线附近活动。",
    "group": "snow",
-   "tris": 1848,
-   "lod1Tris": 517,
+   "tris": 1660,
+   "lod1Tris": 561,
    "glow": false,
    "size": [
-    0.136,
+    0.33,
     0.72,
-    0.343
+    1.452
    ],
    "base": -0.06,
    "collide": {
-    "r": 0.12,
+    "r": 0.49,
     "h": 0.72
    },
    "material": {},
@@ -4122,17 +4132,17 @@
    ],
    "desc": "背上一圈尖刺的小刺猬。",
    "group": "meadow",
-   "tris": 1472,
-   "lod1Tris": 412,
+   "tris": 1676,
+   "lod1Tris": 609,
    "glow": false,
    "size": [
-    0.223,
+    0.281,
     0.26,
-    0.216
+    0.412
    ],
    "base": -0.06,
    "collide": {
-    "r": 0.08,
+    "r": 0.14,
     "h": 0.26
    },
    "material": {},
@@ -4155,17 +4165,17 @@
    ],
    "desc": "翘着尾巴的野猫，在草地上踱步。",
    "group": "beach",
-   "tris": 2411,
-   "lod1Tris": 675,
+   "tris": 2066,
+   "lod1Tris": 695,
    "glow": false,
    "size": [
-    0.292,
+    0.255,
     0.48,
-    0.415
+    0.621
    ],
    "base": -0.06,
    "collide": {
-    "r": 0.14,
+    "r": 0.21,
     "h": 0.48
    },
    "material": {},
@@ -4188,17 +4198,17 @@
    ],
    "desc": "低头啄食的野鸡。",
    "group": "meadow",
-   "tris": 2089,
-   "lod1Tris": 584,
+   "tris": 1594,
+   "lod1Tris": 522,
    "glow": false,
    "size": [
-    0.313,
+    0.277,
     0.42,
-    0.633
+    0.438
    ],
    "base": -0.06,
    "collide": {
-    "r": 0.22,
+    "r": 0.15,
     "h": 0.42
    },
    "material": {},
@@ -4220,17 +4230,17 @@
    ],
    "desc": "体形厚实的野牛，站在草甸上。",
    "group": "meadow",
-   "tris": 2450,
-   "lod1Tris": 686,
+   "tris": 1716,
+   "lod1Tris": 612,
    "glow": false,
    "size": [
-    0.416,
+    0.836,
     1.45,
-    0.824
+    1.961
    ],
    "base": -0.06,
    "collide": {
-    "r": 0.28,
+    "r": 0.67,
     "h": 1.45
    },
    "material": {},
@@ -4253,17 +4263,17 @@
    ],
    "desc": "蹲在湿地的青蛙，后腿收着。",
    "group": "swamp",
-   "tris": 4920,
-   "lod1Tris": 1377,
+   "tris": 1228,
+   "lod1Tris": 407,
    "glow": false,
    "size": [
-    0.131,
+    0.219,
     0.12,
-    0.055
+    0.191
    ],
    "base": -0.06,
    "collide": {
-    "r": 0.04,
+    "r": 0.12,
     "h": 0.12
    },
    "material": {},
@@ -4286,13 +4296,13 @@
    ],
    "desc": "一堆架起的柴火，是旅人留下的营地。",
    "group": "beach",
-   "tris": 704,
-   "lod1Tris": 196,
+   "tris": 2000,
+   "lod1Tris": 700,
    "glow": false,
    "size": [
-    0.518,
+    1.232,
     0.55,
-    0.472
+    1.047
    ],
    "base": -0.06,
    "collide": false,
@@ -4315,13 +4325,13 @@
    ],
    "desc": "箍着铁圈的大木桶。",
    "group": "beach",
-   "tris": 2244,
-   "lod1Tris": 627,
+   "tris": 2400,
+   "lod1Tris": 800,
    "glow": false,
    "size": [
-    0.855,
+    0.831,
     0.95,
-    0.855
+    0.841
    ],
    "base": -0.06,
    "collide": false,
@@ -4344,13 +4354,13 @@
    ],
    "desc": "钉着木条的货箱。",
    "group": "beach",
-   "tris": 2112,
-   "lod1Tris": 590,
+   "tris": 1800,
+   "lod1Tris": 600,
    "glow": false,
    "size": [
+    0.684,
     0.68,
-    0.68,
-    0.68
+    0.685
    ],
    "base": -0.06,
    "collide": false,
@@ -4373,13 +4383,13 @@
    ],
    "desc": "两轮的手推车，车斗里空着。",
    "group": "meadow",
-   "tris": 2631,
-   "lod1Tris": 734,
+   "tris": 5000,
+   "lod1Tris": 1600,
    "glow": false,
    "size": [
-    0.609,
+    1.446,
     1.05,
-    1.223
+    2.759
    ],
    "base": -0.06,
    "collide": false,
@@ -4402,13 +4412,13 @@
    ],
    "desc": "捆扎好的干草，草甸上的农事痕迹。",
    "group": "meadow",
-   "tris": 1952,
-   "lod1Tris": 546,
+   "tris": 1800,
+   "lod1Tris": 600,
    "glow": false,
    "size": [
-    0.541,
-    0.798,
-    0.558
+    0.644,
+    0.8,
+    0.693
    ],
    "base": -0.06,
    "collide": false,
@@ -4431,13 +4441,13 @@
    ],
    "desc": "拖上岸的木划艇。",
    "group": "beach",
-   "tris": 896,
-   "lod1Tris": 250,
+   "tris": 3000,
+   "lod1Tris": 1000,
    "glow": false,
    "size": [
-    1.394,
+    1.379,
     0.6,
-    2.69
+    2.7
    ],
    "base": -0.06,
    "collide": false,
@@ -4460,18 +4470,18 @@
    ],
    "desc": "细高的冰棱，向上收成尖。",
    "group": "glacier",
-   "tris": 12,
-   "lod1Tris": 3,
+   "tris": 2400,
+   "lod1Tris": 800,
    "glow": false,
    "size": [
-    0.839,
-    2.0,
-    0.74
+    0.732,
+    1.65,
+    0.522
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.2,
-    "h": 2.0
+    "r": 0.32,
+    "h": 1.57
    },
    "material": {},
    "scale": [
@@ -4493,18 +4503,18 @@
    ],
    "desc": "低矮的钝头冰晶，埋在冰面里。",
    "group": "glacier",
-   "tris": 22,
-   "lod1Tris": 6,
+   "tris": 2400,
+   "lod1Tris": 800,
    "glow": false,
    "size": [
-    1.46,
-    1.0,
-    1.31
+    2.064,
+    1.5,
+    1.848
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.35,
-    "h": 1.0
+    "r": 0.83,
+    "h": 1.42
    },
    "material": {},
    "scale": [
@@ -4525,18 +4535,18 @@
    ],
    "desc": "成丛的冰晶，棱面互相交叠。",
    "group": "glacier",
-   "tris": 60,
-   "lod1Tris": 16,
+   "tris": 2400,
+   "lod1Tris": 800,
    "glow": false,
    "size": [
-    3.081,
-    2.6,
-    2.795
+    1.677,
+    1.7,
+    1.663
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.74,
-    "h": 2.6
+    "r": 0.75,
+    "h": 1.62
    },
    "material": {},
    "scale": [
@@ -4558,18 +4568,18 @@
    ],
    "desc": "碎块状的小晶簇。",
    "group": "glacier",
-   "tris": 176,
-   "lod1Tris": 49,
+   "tris": 2400,
+   "lod1Tris": 800,
    "glow": false,
    "size": [
-    1.365,
-    1.6,
-    1.611
+    1.903,
+    1.9,
+    1.901
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.39,
-    "h": 1.6
+    "r": 0.86,
+    "h": 1.81
    },
    "material": {},
    "scale": [
@@ -4591,18 +4601,18 @@
    ],
    "desc": "半埋在雪里的枯木。",
    "group": "glacier",
-   "tris": 280,
-   "lod1Tris": 78,
+   "tris": 2400,
+   "lod1Tris": 800,
    "glow": false,
    "size": [
-    0.751,
-    0.7,
-    2.989
+    4.148,
+    0.86,
+    0.612
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.72,
-    "h": 0.7
+    "r": 0.32,
+    "h": 0.82
    },
    "material": {},
    "scale": [
@@ -4624,18 +4634,18 @@
    ],
    "desc": "顶面积雪的树桩。",
    "group": "glacier",
-   "tris": 258,
-   "lod1Tris": 72,
+   "tris": 2400,
+   "lod1Tris": 800,
    "glow": false,
    "size": [
-    1.3,
-    0.594,
-    0.986
+    1.86,
+    0.85,
+    1.414
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.31,
-    "h": 0.59
+    "r": 0.64,
+    "h": 0.81
    },
    "material": {},
    "scale": [
@@ -4657,18 +4667,18 @@
    ],
    "desc": "层理清晰的岩壁。",
    "group": "glacier",
-   "tris": 438,
-   "lod1Tris": 122,
+   "tris": 320,
+   "lod1Tris": 120,
    "glow": false,
    "size": [
-    4.981,
-    4.5,
-    5.199
+    3.244,
+    2.4,
+    2.386
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 1.25,
-    "h": 4.5
+    "r": 1.07,
+    "h": 2.28
    },
    "material": {},
    "scale": [
@@ -4690,18 +4700,18 @@
    ],
    "desc": "断口锋利的岩块。",
    "group": "glacier",
-   "tris": 488,
-   "lod1Tris": 136,
+   "tris": 320,
+   "lod1Tris": 126,
    "glow": false,
    "size": [
-    4.355,
-    4.5,
-    5.25
+    3.738,
+    2.2,
+    2.65
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 1.26,
-    "h": 4.5
+    "r": 1.19,
+    "h": 2.09
    },
    "material": {},
    "scale": [
@@ -4723,14 +4733,14 @@
    "desc": "浮在水面的莲叶。",
    "group": "swamp",
    "tris": 914,
-   "lod1Tris": 255,
+   "lod1Tris": 289,
    "glow": false,
    "size": [
-    0.839,
-    0.324,
-    0.835
+    0.882,
+    0.34,
+    0.878
    ],
-   "base": -0.012,
+   "base": -0.06,
    "collide": false,
    "material": {},
    "scale": [
@@ -4751,15 +4761,15 @@
    ],
    "desc": "另一种垂下的藤。",
    "group": "jungle",
-   "tris": 200,
-   "lod1Tris": 56,
+   "tris": 800,
+   "lod1Tris": 241,
    "glow": false,
    "size": [
-    0.796,
-    1.49,
-    0.945
+    0.782,
+    1.5,
+    0.936
    ],
-   "base": 0.0,
+   "base": -0.06,
    "collide": false,
    "material": {},
    "scale": [
@@ -4780,15 +4790,15 @@
    ],
    "desc": "成丛的水生禾草。",
    "group": "swamp",
-   "tris": 196,
-   "lod1Tris": 54,
+   "tris": 450,
+   "lod1Tris": 146,
    "glow": false,
    "size": [
-    0.724,
-    0.9,
-    0.275
+    1.269,
+    0.761,
+    1.244
    ],
-   "base": 0.0,
+   "base": -0.06,
    "collide": false,
    "material": {},
    "scale": [
@@ -4809,15 +4819,15 @@
    ],
    "desc": "抽穗的野麦。",
    "group": "meadow",
-   "tris": 200,
-   "lod1Tris": 56,
+   "tris": 450,
+   "lod1Tris": 159,
    "glow": false,
    "size": [
-    0.214,
-    0.9,
-    0.315
+    1.269,
+    0.838,
+    1.244
    ],
-   "base": 0.0,
+   "base": -0.06,
    "collide": false,
    "material": {},
    "scale": [
@@ -4838,15 +4848,15 @@
    ],
    "desc": "更高的麦草。",
    "group": "meadow",
-   "tris": 200,
-   "lod1Tris": 56,
+   "tris": 450,
+   "lod1Tris": 159,
    "glow": false,
    "size": [
-    0.347,
-    1.1,
-    0.349
+    1.269,
+    0.838,
+    1.244
    ],
-   "base": 0.0,
+   "base": -0.06,
    "collide": false,
    "material": {},
    "scale": [
@@ -4867,18 +4877,18 @@
    ],
    "desc": "横倒的木干。",
    "group": "forest",
-   "tris": 464,
-   "lod1Tris": 129,
+   "tris": 2400,
+   "lod1Tris": 800,
    "glow": false,
    "size": [
-    0.592,
-    0.7,
-    2.498
+    0.528,
+    0.62,
+    2.143
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.6,
-    "h": 0.7
+    "r": 0.32,
+    "h": 0.59
    },
    "material": {},
    "scale": [
@@ -4900,18 +4910,18 @@
    ],
    "desc": "长满苔的倒木。",
    "group": "forest",
-   "tris": 614,
-   "lod1Tris": 171,
+   "tris": 2400,
+   "lod1Tris": 800,
    "glow": false,
    "size": [
-    1.042,
-    0.8,
-    3.104
+    0.78,
+    0.72,
+    2.539
    ],
-   "base": 0.0,
+   "base": -0.12,
    "collide": {
-    "r": 0.74,
-    "h": 0.8
+    "r": 0.35,
+    "h": 0.68
    },
    "material": {},
    "scale": [

@@ -38,8 +38,6 @@ export const SUBDIV = 14; // height samples per chunk edge
 export const SEA = 0;
 /** BU beyond the frontier over which the land that is not opened yet falls away into sea */
 const EDGE_BAND = 14;
-/** how far a steered tile's own climate reaches: full inside this share of the half tile, gone at its edge */
-const STEER_CORE = 0.42;
 
 export interface WorldSettings {
   seed: number;
@@ -49,6 +47,16 @@ export const DEFAULT_WORLD: WorldSettings = { seed: 20261121 };
 
 export function worldWithSeed(seed: number): WorldSettings {
   return { seed: seed | 0 };
+}
+
+export type WaterStyle = 'normal' | 'rainbow' | 'emerald' | 'rose' | 'celestial' | 'amber' | 'crystal';
+
+export interface SpecialWaterZone {
+  x: number;
+  z: number;
+  r: number;
+  style: WaterStyle;
+  color: string;
 }
 
 /** A tile as it is authored: by the birth block, an AI region card, or the local recipe. */
@@ -63,6 +71,12 @@ export interface TileSpec {
   /** share of the tile that is land, when the card asks for one */
   land?: number;
   feature?: TileFeature;
+  /** special water visual effect for lakes/pools (e.g. 'rainbow' prismatic lake) */
+  waterStyle?: WaterStyle;
+  /** optional hex tint for custom mineral/fantasy lakes */
+  waterColor?: string;
+  /** custom radius in BU for inland lakes */
+  lakeRadius?: number;
   /** width of the causeway, when a bridge is given */
   bridgeWidth?: number;
   /** '#rrggbb' — a gentle hue cast on the ground palette */
@@ -83,9 +97,9 @@ export interface TileSpec {
   built?: ModelEntry[];
   /** a sand causeway from (ax, az) to (bx, bz) that makes an island tile walkable */
   bridge?: { ax: number; az: number; bx: number; bz: number };
-  /** how many tiles this country needs (a ridge, a ring of reef), 1–3; the browser opens the rest */
+  /** how many tiles this region automatically spans (1–4); the browser opens the rest */
   extent?: number;
-  /** the card's reason, when it asked for more than one tile */
+  /** the AI's explanation for the auto-analyzed area size */
   extentWhy?: string;
 }
 
@@ -135,8 +149,8 @@ export interface FrontierTile {
 }
 
 export interface SavedWorld {
-  /** 3: the continuous climate world. Saves from the tiled world (2) are left alone and replaced. */
-  v: 3;
+  /** 4: cohesive multi-biome continent with underwater seabed and open-water creation. */
+  v: 4;
   seed: number;
   tiles: TileSpec[];
 }
@@ -148,10 +162,13 @@ export const tileOf = (x: number, z: number): [number, number] => [Math.round(x 
 
 // --------------------------------------------------------------------------- fields
 
-/** The land signal before any tile is opened: what the mist hides is already decided here. */
+/**
+ * Cohesive land signal: smooth continental curves and broad gentle bays without
+ * high-frequency coastal speckle that produced tiny isolated dot islets.
+ */
 function landSignal(cont: Perlin2, shelf: Perlin2, coast: Perlin2, x: number, z: number): number {
-  const c = coast.noise(x * 0.024 + 3.1, z * 0.024 - 1.7) + coast.noise(x * 0.06 - 7.3, z * 0.06 + 4.9) * 0.26;
-  return fbm(cont, x * 0.004 + 11.3, z * 0.004 - 5.1, 3) + fbm(shelf, x * 0.013 - 3.7, z * 0.013 + 8.2, 2) * 0.3 + c * 0.3 - 0.1;
+  const c = coast.noise(x * 0.014 + 3.1, z * 0.014 - 1.7) * 0.22;
+  return fbm(cont, x * 0.0036 + 11.3, z * 0.0036 - 5.1, 3) * 0.92 + fbm(shelf, x * 0.0095 - 3.7, z * 0.0095 + 8.2, 2) * 0.24 + c + 0.04;
 }
 
 /**
@@ -219,20 +236,27 @@ function findOrigin(seed: number): { x: number; z: number } {
   return best === -Infinity ? { x: fx, z: fz } : { x: bx, z: bz };
 }
 
-/** 1 inside a tile's own ground, falling smoothly to 0 over EDGE_BAND beyond its edge. */
+/** 1 inside a tile's rounded footprint, falling smoothly to 0 over EDGE_BAND beyond its edge. */
 function coverage(x: number, z: number, t: TileState): number {
-  const dx = Math.abs(x - t.x * TILE) - TILE * 0.5;
-  const dz = Math.abs(z - t.z * TILE) - TILE * 0.5;
-  const d = Math.max(dx, dz);
+  const corner = 11;
+  const half = TILE * 0.5 - corner;
+  const qx = Math.abs(x - t.x * TILE) - half;
+  const qz = Math.abs(z - t.z * TILE) - half;
+  const d = Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0) - corner;
   if (d <= 0) return 1;
   if (d >= EDGE_BAND) return 0;
   return 1 - smoothstep(0, EDGE_BAND, d);
 }
 
-/** How much of its own climate a steered tile asserts at a point: 1 at its centre, 0 at its edge. */
+/**
+ * Smooth C1 bilinear tent weight across neighbouring tiles: reaches 1 at the tile
+ * centre and sums to 1.0 seamlessly across shared borders between adjacent tiles,
+ * eliminating all square grid seams while keeping biome transitions wide and organic.
+ */
 function steerWeight(x: number, z: number, t: TileState): number {
-  const r = Math.max(Math.abs(x - t.x * TILE), Math.abs(z - t.z * TILE)) / (TILE * 0.5);
-  return 1 - smoothstep(STEER_CORE, 1, r);
+  const u = clamp01(1 - Math.abs(x - t.x * TILE) / TILE);
+  const v = clamp01(1 - Math.abs(z - t.z * TILE) / TILE);
+  return smoothstep(0, 1, u) * smoothstep(0, 1, v);
 }
 
 // --------------------------------------------------------------------------- colour helpers
@@ -358,8 +382,40 @@ export class IslandField {
     this.patch = new Perlin2(s + 71);
     this.origin = findOrigin(s);
     if (birth) {
-      // the island the player wakes up on: nine tiles, shaped by nothing but the fields
-      for (let z = -1; z <= 1; z++) for (let x = -1; x <= 1; x++) this.addTile({ x, z, source: 'preset' }, false);
+      // Cohesive multi-biome starter continent (rounded 5x5 footprint, 21 tiles):
+      // aligns with rich Minecraft-style biomes — meadow, forest, inland lakes,
+      // snow mountains, glacier/snowfield, alpine tundra, rocky peaks, swamp,
+      // rainforest jungle, desert, badlands, volcano, and sandy coral bays —
+      // with zero stray isolated dot islets.
+      const starter: TileSpec[] = [
+        // Core heartland
+        { x: 0, z: 0, biome: 'meadow', name: '风息草甸', land: 0.94, peak: 5.5, source: 'preset' },
+        { x: 0, z: 1, biome: 'meadow', name: '明镜湖畔', land: 0.9, peak: 4.5, feature: 'pond', source: 'preset' },
+        { x: -1, z: 0, biome: 'forest', name: '苍郁林地', land: 0.93, peak: 8.5, source: 'preset' },
+        { x: 1, z: 0, biome: 'forest', name: '微光林海', land: 0.92, peak: 8.0, source: 'preset' },
+        { x: -1, z: 1, biome: 'swamp', name: '沉雾泽地', land: 0.86, peak: 2.6, feature: 'pond', source: 'preset' },
+        { x: 1, z: 1, biome: 'jungle', name: '藤蔓雨林', land: 0.9, peak: 9.5, source: 'preset' },
+        // Northern highlands, peaks, snow mountains & glacier
+        { x: 0, z: -1, biome: 'highland', name: '裂风高地', land: 0.92, peak: 13.5, feature: 'peak', source: 'preset' },
+        { x: -1, z: -1, biome: 'snow', name: '霜脊雪原', land: 0.92, peak: 14.5, feature: 'peak', source: 'preset' },
+        { x: 1, z: -1, biome: 'tundra', name: '苔原冻土', land: 0.9, peak: 8.0, source: 'preset' },
+        { x: 0, z: -2, biome: 'snow', name: '寒雪之巅', land: 0.85, peak: 17.0, feature: 'peak', source: 'preset' },
+        { x: -1, z: -2, biome: 'glacier', name: '裂冰原', land: 0.82, peak: 13.0, source: 'preset' },
+        { x: 1, z: -2, biome: 'highland', name: '苍岩山脊', land: 0.84, peak: 14.0, source: 'preset' },
+        // Western marsh, taiga edge & beach
+        { x: -2, z: -1, biome: 'forest', name: '冷杉针林', land: 0.84, peak: 9.5, source: 'preset' },
+        { x: -2, z: 0, biome: 'swamp', name: '幽莲沼泽', land: 0.82, peak: 2.4, source: 'preset' },
+        { x: -2, z: 1, biome: 'beach', name: '白浪浅滩', land: 0.76, peak: 3.0, source: 'preset' },
+        // Eastern desert, volcano & terracotta badlands
+        { x: 2, z: -1, biome: 'volcanic', name: '余烬火山', land: 0.86, peak: 13.5, feature: 'volcano', source: 'preset' },
+        { x: 2, z: 0, biome: 'desert', name: '鸣沙荒漠', land: 0.88, peak: 7.5, source: 'preset' },
+        { x: 2, z: 1, biome: 'badlands', name: '赤色恶地', land: 0.86, peak: 9.0, source: 'preset' },
+        // Southern coral bays & golden coast opening to seabed
+        { x: -1, z: 2, biome: 'beach', name: '潮白沙岸', land: 0.74, peak: 2.8, source: 'preset' },
+        { x: 0, z: 2, biome: 'beach', name: '珊瑚海湾', land: 0.68, peak: 2.6, source: 'preset' },
+        { x: 1, z: 2, biome: 'desert', name: '日落沙丘', land: 0.8, peak: 6.5, source: 'preset' },
+      ];
+      for (const spec of starter) this.addTile(spec, false);
       this.touch();
     }
   }
@@ -376,17 +432,26 @@ export class IslandField {
     const def = BIOMES[steer ?? 'meadow'];
     const key = tileKey(spec.x, spec.z);
     let feature: TileFeatureSpec | null = null;
-    const type = spec.feature ?? (steer ? def.feature : 'none');
+    const rawFeature = spec.feature as TileFeature | { type?: TileFeature } | undefined;
+    const parsedFeature: TileFeature | undefined =
+      typeof rawFeature === 'string' ? rawFeature : rawFeature && typeof rawFeature === 'object' ? rawFeature.type : undefined;
+    const type = parsedFeature ?? (steer ? def.feature : 'none');
     if (type !== 'none') {
       const rnd = ((key * 2654435761) >>> 0) / 4294967296;
       const a = rnd * Math.PI * 2;
-      const off = 4.5;
+      const off = type === 'lake' ? 1.5 : 4.5;
       const cx = spec.x * TILE + Math.cos(a) * off;
       const cz = spec.z * TILE + Math.sin(a) * off;
       if (type === 'volcano') feature = { type, x: cx, z: cz, r: 16.5, h: 15 + (spec.peak ?? def.peak) * 0.5 };
       else if (type === 'peak') feature = { type, x: cx, z: cz, r: 9.5, h: 12 + (spec.peak ?? def.peak) * 0.4 };
       else if (type === 'crater') feature = { type, x: cx, z: cz, r: 9, h: 4.5 };
-      else feature = { type, x: cx, z: cz, r: 8, h: 2.6 };
+      else if (type === 'lake') {
+        const ext = Math.max(1, Math.min(4, Math.round(spec.extent ?? 1)));
+        const rawR = Number(spec.lakeRadius);
+        const scaledR = rawR > 0 ? (rawR > 16 ? rawR * 0.72 : rawR) : (ext >= 3 ? 13.5 : ext === 2 ? 12 : 10.5);
+        const lakeR = Math.max(10, Math.min(14.8, scaledR));
+        feature = { type, x: cx, z: cz, r: lakeR, h: 3.4 };
+      } else feature = { type, x: cx, z: cz, r: 9.5, h: 2.8 };
     }
     const t: TileState = {
       key,
@@ -490,6 +555,27 @@ export class IslandField {
     return [...this.tiles.values()];
   }
 
+  /** Special tinted/prismatic water zones (e.g. Rainbow Lake, Emerald Spring) for the water shader & map. */
+  specialWaterZones(): SpecialWaterZone[] {
+    const out: SpecialWaterZone[] = [];
+    for (const t of this.tiles.values()) {
+      const style = t.spec.waterStyle;
+      if (!style || style === 'normal') continue;
+      const ft = t.feature;
+      const cx = ft ? ft.x : t.x * TILE;
+      const cz = ft ? ft.z : t.z * TILE;
+      const r = ft && (ft.type === 'lake' || ft.type === 'pond') ? ft.r * 1.12 : TILE * 0.48;
+      out.push({
+        x: cx,
+        z: cz,
+        r,
+        style,
+        color: t.spec.waterColor || t.spec.accent || '#38e4ff',
+      });
+    }
+    return out;
+  }
+
   /** Lava pool in a volcano crater: where the crater floor dips below the melt line. */
   lavaPool(t: TileState): { x: number; z: number; y: number; r: number } | null {
     const f = t.feature;
@@ -528,8 +614,13 @@ export class IslandField {
       this._sx = NaN; // a look past the mist must not be mistaken for the place itself
     }
 
-    const fx = x / TILE;
-    const fz = z / TILE;
+    // Gentle organic domain warp bends tile boundaries into natural curving peninsulas,
+    // bays, and biome transitions instead of straight horizontal/vertical grid lines.
+    const wx = x + this.coast.noise(x * 0.022 + 3.1, z * 0.022 - 1.7) * 8.0;
+    const wz = z + this.coast.noise(x * 0.022 - 11.4, z * 0.022 + 7.9) * 8.0;
+
+    const fx = wx / TILE;
+    const fz = wz / TILE;
     const tx = Math.round(fx);
     const tz = Math.round(fz);
     const bx = fx - tx >= 0 ? tx + 1 : tx - 1;
@@ -539,11 +630,11 @@ export class IslandField {
     const take = (cx: number, cz: number) => {
       const t = this.tiles.get(tileKey(cx, cz));
       if (!t) return;
-      const m = coverage(x, z, t);
-      if (m > mask) mask = m;
+      const m = coverage(wx, wz, t);
+      if (m > 0) mask = 1 - (1 - mask) * (1 - m);
       // only a tile that asks for something of its own has to be blended in
       if (t.spec.biome !== undefined || t.spec.peak !== undefined || t.spec.rough !== undefined || t.spec.land !== undefined) {
-        const w = steerWeight(x, z, t);
+        const w = steerWeight(wx, wz, t);
         if (w > 1e-4) {
           this._tiles[n] = t;
           this._w[n] = w;
@@ -572,15 +663,69 @@ export class IslandField {
     let moist = clamp01(0.47 + 0.62 * fbm(this.moistN, gx * 0.005 - 8.3, gz * 0.005 + 44.1, 2));
     let volc = smoothstep(0.44, 0.62, this.volcanN.noise(gx * 0.0105 + 17.2, gz * 0.0105 + 6.4));
     const mount = smoothstep(0.22, 0.52, fbm(this.mountN, gx * 0.0055 - 21.5, gz * 0.0055 + 3.3, 2));
+    let biomeW = 0;
+    let sumTemp = 0;
+    let sumMoist = 0;
+    let sumVolc = 0;
+    let landW = 0;
+    let sumLand = 0;
+    let authoredPot = -Infinity;
+    let authoredBlend = 0;
     for (let i = 0; i < n; i++) {
       const t = this._tiles[i]!;
       const w = this._w[i];
       if (t.spec.biome !== undefined) {
-        temp = lerp(temp, t.def.temp, w);
-        moist = lerp(moist, t.def.moist, w);
-        volc = t.spec.biome === 'volcanic' ? lerp(volc, 1, w) : lerp(volc, 0, w * 0.8);
+        biomeW += w;
+        sumTemp += t.def.temp * w;
+        sumMoist += t.def.moist * w;
+        sumVolc += (t.spec.biome === 'volcanic' ? 1 : 0) * w;
       }
-      if (t.spec.land !== undefined) pot += (t.spec.land - 0.72) * 2.4 * w;
+      if (t.spec.land !== undefined) {
+        landW += w;
+        sumLand += (t.spec.land - 0.56) * w;
+        if ((t.spec.source === 'ai' || t.spec.source === 'local') && t.spec.land >= 0.45) {
+          // Cohesive island shelf across the full authored tile footprint so newly generated
+          // 1-4 tile regions over deep open ocean rise cleanly above sea level, merge across
+          // shared tile edges without gaps, and slope naturally into walkable beaches.
+          const isLake = t.feature?.type === 'lake';
+          const half = TILE * (isLake ? 0.74 : 0.7);
+          const rx = isLake && t.feature ? x - t.feature.x : wx - t.x * TILE;
+          const rz = isLake && t.feature ? z - t.feature.z : wz - t.z * TILE;
+          const dr = Math.hypot(rx, rz) / Math.max(1, half);
+          const coveNoise = this.coast.noise(gx * 0.045 - 3.7, gz * 0.045 + 5.1) * (isLake ? 0.08 : 0.11);
+          const shoreMask = 1 - smoothstep(isLake ? 0.58 : 0.48, 1.02, dr + coveNoise);
+          const dome = Math.pow(Math.max(0, shoreMask), isLake ? 0.68 : 0.78);
+          const peakPot = Math.max(0.62, t.spec.land * 1.48);
+          const candidatePot = lerp(-0.34, peakPot, dome);
+          authoredPot = Math.max(authoredPot, candidatePot);
+          const blend = smoothstep(1.1, 0.74, dr + coveNoise * 0.45);
+          authoredBlend = Math.max(authoredBlend, blend);
+          if (dr < 0.96) {
+            mask = Math.max(mask, smoothstep(1.0, 0.72, dr));
+          }
+        }
+      }
+    }
+    if (biomeW > 1e-4) {
+      const k = Math.min(1, biomeW);
+      temp = lerp(temp, sumTemp / biomeW, k);
+      moist = lerp(moist, sumMoist / biomeW, k);
+      volc = lerp(volc, sumVolc / biomeW, k * 0.9);
+    }
+    if (landW > 1e-4) {
+      // Smoothly modulate outer continent edge with organic coastline bays while keeping interior cohesive
+      const edgeOrganic = this.coast.noise(gx * 0.022 + 4.3, gz * 0.022 - 2.9) * 0.45 * (1 - Math.min(1, landW));
+      pot += (sumLand / Math.max(1, landW)) * 2.55 * Math.min(1, landW) + edgeOrganic;
+    }
+    if (authoredBlend > 1e-4) {
+      // Lift newly authored islands smoothly above sea level with natural coastal beaches
+      pot = lerp(pot, Math.max(pot, authoredPot), authoredBlend);
+    }
+
+    // Smooth out stray outer-edge micro-bumps so coastlines stay clean without isolated dot islets
+    if (opened && mask < 0.78) {
+      const edgeSuppress = smoothstep(0.78, 0.12, mask);
+      pot -= edgeSuppress * 0.72;
     }
 
     // the climate's parts: each share is taken out of what the colder or drier ones left
@@ -598,58 +743,123 @@ export class IslandField {
     wB.volcanic = volc;
     wB.taiga = smoothstep(0.5, 0.3, temp) * (1 - dry * 0.75);
 
-    // --- the wider terrain set, each carved out of a signal already sampled above.
-    //
-    // Thresholds were placed by simulating this maths over the whole field and counting
-    // which biome wins, not by guessing: temp comes out roughly normal about 0.5 (its
-    // `+ z * 0.0023` term is local, one island across), so a band meant to be visible has
-    // to sit inside 0.2..0.8 rather than out at the clamped tails. The resulting split on
-    // the current noise is about: meadow 26%, tundra 20%, highland 16%, forest 14%,
-    // snow 12%, jungle 5%, badlands 5%, desert 2%.
-    //
-    // jungle: hotter AND wetter than forest's band
     const humid = smoothstep(0.54, 0.84, moist) * smoothstep(0.54, 0.76, temp);
-    // badlands: desert's hot-dry band, but drier and terraced
     const baked = smoothstep(0.34, 0.12, moist) * smoothstep(0.50, 0.72, temp);
-    // tundra: the milder side of the cold, between frozen ground and the tree line
     const alpine = smoothstep(0.44, 0.32, temp) * (1 - smoothstep(0.28, 0.18, temp));
-    // highland: the relief itself is the distinguishing feature, whatever the climate
     const upland = smoothstep(0.42, 0.72, mount) * (1 - wB.snow * 0.6) * (1 - wB.desert * 0.5);
     wB.jungle = Math.min(1, (1 - wB.volcanic) * humid * 1.6);
     wB.badlands = Math.min(1, (1 - wB.volcanic) * baked * 1.25);
     wB.tundra = Math.min(1, (1 - wB.volcanic) * alpine * 0.62);
-    // glacier: ice ground, and it cannot be separated from snow by temperature.
-    //
-    // Measured on land over the spawn region: `temp`'s 25th percentile is exactly 0.000 and
-    // its median is 0.516 — the clamp flattens a quarter of the world to a single value, so
-    // "cold" and "deep cold" are the same number and no threshold between them exists.
-    // Altitude is the signal that does separate them: ice lies where the ground is both cold
-    // and high, which is also how a glacier reads in reality.
     const ice = (1 - smoothstep(0.02, 0.34, temp)) * smoothstep(0.30, 0.74, mount);
     wB.glacier = Math.min(1, (1 - wB.volcanic) * ice);
     wB.highland = (1 - wB.volcanic) * upland * 0.66;
+
+    // Symmetrically blend explicit tile biomes using order-independent weighted averages
+    // so tile boundaries are C1-continuous with zero cliff or color seams.
+    let expW = 0;
+    let expMeadow = 0;
+    let expForest = 0;
+    let expSnow = 0;
+    let expDesert = 0;
+    let expSwamp = 0;
+    let expVolcanic = 0;
+    let expJungle = 0;
+    let expBadlands = 0;
+    let expTundra = 0;
+    let expHighland = 0;
+    let expGlacier = 0;
+    let expTaiga = 0;
+    let taigaW = 0;
+    for (let i = 0; i < n; i++) {
+      const t = this._tiles[i]!;
+      const b = t.spec.biome;
+      if (!b || b === 'beach' || b === 'ocean') continue;
+      const w = this._w[i];
+      expW += w;
+      if (b === 'snow') {
+        expSnow += w;
+        expTaiga += 0.85 * w;
+        taigaW += w;
+      } else if (b === 'glacier') {
+        expGlacier += w * 0.88;
+        expSnow += w * 0.12;
+      } else if (b === 'tundra') {
+        expTundra += w;
+        expTaiga += 0.55 * w;
+        taigaW += w;
+      } else if (b === 'highland') {
+        expHighland += w;
+      } else if (b === 'jungle') {
+        expJungle += w;
+      } else if (b === 'badlands') {
+        expBadlands += w;
+      } else if (b === 'volcanic') {
+        expVolcanic += w;
+      } else if (b === 'desert') {
+        expDesert += w;
+      } else if (b === 'swamp') {
+        expSwamp += w;
+      } else if (b === 'forest') {
+        expForest += w;
+      } else if (b === 'meadow') {
+        expMeadow += w;
+      }
+    }
+    if (expW > 1e-4) {
+      const k = Math.min(1, expW) * 0.88;
+      const inv = k / expW;
+      const keep = 1 - k;
+      wB.meadow = wB.meadow * keep + expMeadow * inv;
+      wB.forest = wB.forest * keep + expForest * inv;
+      wB.snow = wB.snow * keep + expSnow * inv;
+      wB.desert = wB.desert * keep + expDesert * inv;
+      wB.swamp = wB.swamp * keep + expSwamp * inv;
+      wB.volcanic = wB.volcanic * keep + expVolcanic * inv;
+      wB.jungle = wB.jungle * keep + expJungle * inv;
+      wB.badlands = wB.badlands * keep + expBadlands * inv;
+      wB.tundra = wB.tundra * keep + expTundra * inv;
+      wB.highland = wB.highland * keep + expHighland * inv;
+      wB.glacier = wB.glacier * keep + expGlacier * inv;
+      if (taigaW > 1e-4) wB.taiga = lerp(wB.taiga, expTaiga / taigaW, Math.min(1, taigaW));
+    }
+
     // take their share out of the base weights so the sum stays ~1
-    const extra = wB.jungle + wB.badlands + wB.tundra + wB.highland;
+    const extra = wB.jungle + wB.badlands + wB.tundra + wB.highland + wB.glacier;
     if (extra > 0) {
-      const keep = Math.max(0, 1 - extra);
-      const baseSum = wB.forest + wB.meadow + wB.swamp + wB.desert + wB.snow + wB.taiga;
+      const keep = Math.max(0, 1 - Math.min(1, extra));
+      const baseSum = wB.forest + wB.meadow + wB.swamp + wB.desert + wB.snow;
       if (baseSum > 1e-6) {
         const k = keep / baseSum;
         wB.forest *= k; wB.meadow *= k; wB.swamp *= k;
-        wB.desert *= k; wB.snow *= k; wB.taiga *= k;
+        wB.desert *= k; wB.snow *= k;
       }
     }
 
     let peak =
-      6 * wB.meadow + 9 * wB.forest + 14 * wB.snow + 6.5 * wB.desert + 2.4 * wB.swamp + 8 * wB.volcanic +
-      mount * (7 + 6 * (1 - wB.swamp) * (1 - wB.desert));
-    let rough = 0.3 * wB.meadow + 0.42 * wB.forest + 0.55 * wB.snow + 0.3 * wB.desert + 0.3 * wB.swamp + 0.65 * wB.volcanic + mount * 0.12;
+      6 * wB.meadow + 9 * wB.forest + 14 * wB.snow + 13 * wB.glacier + 12 * wB.highland +
+      7.5 * wB.tundra + 10 * wB.jungle + 8.5 * wB.badlands + 6.5 * wB.desert + 2.4 * wB.swamp + 9.5 * wB.volcanic +
+      mount * (6 + 5 * (1 - wB.swamp) * (1 - wB.desert));
+    let rough =
+      0.3 * wB.meadow + 0.42 * wB.forest + 0.55 * wB.snow + 0.62 * wB.glacier + 0.56 * wB.highland +
+      0.4 * wB.tundra + 0.48 * wB.jungle + 0.6 * wB.badlands + 0.3 * wB.desert + 0.3 * wB.swamp + 0.65 * wB.volcanic + mount * 0.12;
+    let peakW = 0;
+    let sumPeak = 0;
+    let roughW = 0;
+    let sumRough = 0;
     for (let i = 0; i < n; i++) {
       const t = this._tiles[i]!;
       const w = this._w[i];
-      if (t.spec.peak !== undefined) peak = lerp(peak, t.spec.peak, w);
-      if (t.spec.rough !== undefined) rough = lerp(rough, t.spec.rough, w);
+      if (t.spec.peak !== undefined) {
+        peakW += w;
+        sumPeak += t.spec.peak * w;
+      }
+      if (t.spec.rough !== undefined) {
+        roughW += w;
+        sumRough += t.spec.rough * w;
+      }
     }
+    if (peakW > 1e-4) peak = lerp(peak, sumPeak / peakW, Math.min(1, peakW));
+    if (roughW > 1e-4) rough = lerp(rough, sumRough / roughW, Math.min(1, roughW));
 
     this._mask = mask;
     this._pot = pot;
@@ -657,8 +867,8 @@ export class IslandField {
     this._moist = moist;
     this._peak = peak;
     this._rough = rough;
-    this._ridge = clamp01(wB.snow * 0.7 + mount * 0.75);
-    this._terrace = clamp01(wB.desert * 0.55 + volc * 0.5);
+    this._ridge = clamp01(wB.snow * 0.72 + wB.highland * 0.65 + wB.glacier * 0.65 + mount * 0.6);
+    this._terrace = clamp01(wB.desert * 0.45 + wB.badlands * 0.85 + volc * 0.45);
     this._dune = wB.desert;
     this._pool = wB.swamp;
   }
@@ -757,10 +967,14 @@ export class IslandField {
     const pot = this._pot;
     const n = this._n;
     const n2 = this.detail.noise(x * 0.052, z * 0.052) * 0.62 + this.detail.noise(x * 0.104, z * 0.104) * 0.28;
-    // the floor: ankle-deep for a few paces, swimming depth within a dozen, then the deep
-    const seaD = smoothstep(0, 1.3, -pot);
-    const seaH = -(0.08 + 9.4 * Math.pow(seaD, 1.15)) + n2 * 0.25 * (1 - seaD * 0.6);
-    if (pot < -1.3) return -9.48 + n2 * 0.1;
+    // Sculpted underwater seabed: gentle sunlit coral shelf (-0.5 to -4.2 BU)
+    // transitioning smoothly into deep reef canyons (-4.5 to -9.2 BU) with sandy ridges
+    const reefShelf = this.hill.noise(x * 0.028 + 7.1, z * 0.028 - 4.3);
+    const sandWaves = this.detail.noise(x * 0.085 - 2.4, z * 0.085 + 6.7) * 0.32;
+    const seaD = smoothstep(0, 2.2, -pot);
+    const shelfPlateau = -0.15 - 3.6 * smoothstep(0, 0.72, seaD) - 5.2 * smoothstep(0.45, 1.0, seaD);
+    const seaH = shelfPlateau + reefShelf * (0.85 + 0.65 * seaD) + n2 * 0.36 + sandWaves;
+    if (pot < -2.4) return -8.8 + reefShelf * 1.15 + n2 * 0.35 + sandWaves;
 
     const n1 = fbm(this.hill, x * 0.016 + 4.4, z * 0.016 - 2.8, 4);
     let h01 = n1 * 0.5 + 0.5;
@@ -804,8 +1018,14 @@ export class IslandField {
         relief += w * ft.h * Math.pow(smoothstep(1.25, 0, d), 1.6);
       } else if (ft.type === 'crater') {
         relief += w * ft.h * (smoothstep(1.25, 0.55, d) - 1.35 * smoothstep(0.5, 0.15, d));
+      } else if (ft.type === 'lake') {
+        // Gentle terraced scenic rim surrounding the inland lake
+        const rim = smoothstep(1.45, 1.02, d) * smoothstep(0.76, 1.02, d);
+        relief += w * 2.2 * rim;
       } else {
-        relief -= w * ft.h * smoothstep(1.1, 0.2, d);
+        // Inland freshwater pond basin that dips cleanly below sea level
+        const bowl = smoothstep(1.15, 0.25, d);
+        relief -= w * (ft.h + 4.4) * bowl;
       }
     }
 
@@ -815,6 +1035,27 @@ export class IslandField {
     const inland = smoothstep(0.1, 0.95, pot);
     const landH = 1.3 * landT + relief * inland + this.detail.noise(x * 0.09, z * 0.09) * 0.07 * landT;
     let out = lerp(seaH, landH, smoothstep(-0.012, 0.03, pot));
+
+    // Carve grand inland lakes cleanly below SEA with organic curved bays & walkable terraced banks
+    for (let i = 0; i < n; i++) {
+      const t = this._tiles[i]!;
+      const ft = t.feature;
+      if (!ft || ft.type !== 'lake') continue;
+      const organic = this.coast.noise(x * 0.055 + 1.9, z * 0.055 - 4.3) * 0.12;
+      const d = Math.hypot(x - ft.x, z - ft.z) / ft.r + organic;
+      if (d >= 1.38) continue;
+      if (d < 1.0) {
+        // Smooth bowl dipping to -3.6m in center, rising gently to shoreline at d=0.96
+        const basin = Math.pow(smoothstep(0.98, 0.12, d), 1.15);
+        const lakeFloor = lerp(0.65, -ft.h, basin);
+        const blend = smoothstep(1.02, 0.72, d);
+        out = lerp(out, Math.min(out, lakeFloor), blend);
+      } else {
+        // Ensure a welcoming dry enclosing lakeside meadow rim around the entire basin
+        const rimLift = smoothstep(1.38, 1.06, d) * smoothstep(0.95, 1.08, d);
+        out = Math.max(out, lerp(out, 1.45 + rimLift * 1.15, Math.min(1, rimLift * 0.92 + 0.18)));
+      }
+    }
 
     // sand causeways: a low bank just above the tide, with a shallow shelf around
     // it, joining an otherwise unreachable tile to the walked one
@@ -923,6 +1164,11 @@ export class IslandField {
     const white = cold * cold * (0.5 + 0.5 * cold);
     const green = 1 - cold;
     add(BIOMES.snow, white);
+    add(BIOMES.glacier, w.glacier);
+    add(BIOMES.tundra, w.tundra);
+    add(BIOMES.highland, w.highland);
+    add(BIOMES.jungle, w.jungle);
+    add(BIOMES.badlands, w.badlands);
     add(BIOMES.desert, w.desert);
     add(BIOMES.swamp, w.swamp);
     add(BIOMES.forest, w.forest + cold * green * 0.62);
@@ -937,6 +1183,18 @@ export class IslandField {
       r = lerp(r, c[0], w.volcanic);
       g = lerp(g, c[1], w.volcanic);
       b = lerp(b, c[2], w.volcanic);
+    }
+    // Underwater seabed palette: luminous turquoise sand ripples in shallows, rich oceanic stone deeper down
+    if (h < -0.1) {
+      const subT = clamp01(-h / 7.5);
+      const ripple = 0.5 + 0.5 * Math.sin(x * 0.48 + z * 0.32 + pn * 3.1);
+      const sr = lerp(SEA_FLOOR[0], SEA_FLOOR_DEEP[0], subT) * (0.94 + ripple * 0.14);
+      const sg = lerp(SEA_FLOOR[1], SEA_FLOOR_DEEP[1], subT) * (0.95 + ripple * 0.14);
+      const sb = lerp(SEA_FLOOR[2], SEA_FLOOR_DEEP[2], subT) * (0.96 + ripple * 0.12);
+      const mixSea = smoothstep(-0.1, -1.8, h);
+      r = lerp(r, sr, mixSea);
+      g = lerp(g, sg, mixSea);
+      b = lerp(b, sb, mixSea);
     }
     // snow caps: high ground stays white wherever the year is cool
     const cap = smoothstep(0.66, 0.4, this._temp);
@@ -964,16 +1222,14 @@ export class IslandField {
     return out;
   }
 
-  /** Linear rgb for the map: climate-blended land, depth-graded water. */
+  /** Linear rgb for the map: full 13-biome climate blend matching the 3D terrain, plus depth-graded water. */
   mapColor(x: number, z: number, h: number, out: Float32Array): Float32Array {
     this.sample(x, z);
     const c = this._col;
     if (h < 0.2) {
-      // land colour thins out under the water; the water's own colour deepens with the floor
-      const shallow = clamp01(1 + h / 1.6);
+      const shallow = clamp01(1 + h / 1.8);
       mix3(MAP_SHORE, MAP_SHALLOW, smoothstep(0, 1, shallow), c);
-      // (a fraction of a negative number is not a number: only true depth counts)
-      const deep = h < 0 ? clamp01(Math.pow(-h / 7, 0.7)) : 0;
+      const deep = h < 0 ? clamp01(Math.pow(-h / 7.5, 0.72)) : 0;
       c[0] = lerp(c[0], MAP_DEEP[0], deep);
       c[1] = lerp(c[1], MAP_DEEP[1], deep);
       c[2] = lerp(c[2], MAP_DEEP[2], deep);
@@ -987,8 +1243,8 @@ export class IslandField {
     let g = 0;
     let b = 0;
     let ws = 0;
-    const hi = clamp01((h - 1) / 9);
-    const shoreT = smoothstep(0.2, 0.9, h);
+    const hi = clamp01((h - 1) / 10);
+    const shoreT = smoothstep(0.2, 1.0, h);
     const add = (id: BiomeId, k: number) => {
       if (k <= 1e-4) return;
       const p = lin(BIOMES[id]);
@@ -1004,6 +1260,11 @@ export class IslandField {
     const cold = w.snow;
     const white = cold * cold * (0.5 + 0.5 * cold);
     add('snow', white);
+    add('glacier', w.glacier);
+    add('tundra', w.tundra);
+    add('highland', w.highland);
+    add('jungle', w.jungle);
+    add('badlands', w.badlands);
     add('desert', w.desert);
     add('swamp', w.swamp);
     add('forest', w.forest + cold * (1 - cold) * 0.62);
@@ -1080,11 +1341,11 @@ export class IslandField {
   // ------------------------------------------------------------------ persistence
 
   toJSON(): SavedWorld {
-    return { v: 3, seed: this.settings.seed, tiles: this.list().map((t) => t.spec) };
+    return { v: 4, seed: this.settings.seed, tiles: this.list().map((t) => t.spec) };
   }
 
   load(saved: SavedWorld | null | undefined): number {
-    if (!saved || saved.v !== 3 || saved.seed !== this.settings.seed || !Array.isArray(saved.tiles)) return 0;
+    if (!saved || saved.v !== 4 || saved.seed !== this.settings.seed || !Array.isArray(saved.tiles)) return 0;
     this.clear();
     let n = 0;
     for (const s of saved.tiles) {
@@ -1208,6 +1469,9 @@ export function connectTiles(field: IslandField, sx: number, sz: number): number
           bz = reach.cells[k + 1];
         }
       }
+      // Only auto-bridge adjacent tiles; remote open-sea islands created over water
+      // remain authentic islands reachable by swimming!
+      if (best > TILE * 1.15) continue;
       const dx = cx - bx;
       const dz = cz - bz;
       const len = Math.hypot(dx, dz) || 1;

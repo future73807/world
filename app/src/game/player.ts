@@ -21,10 +21,10 @@ const DASH_COST = 0.18;
 const SWIM_DEPTH = 0.58;
 /** how far the body sits under the surface while it floats (BU) */
 const FLOAT_DRAFT = 0.5;
-/** the deepest the slime will dive */
-const MAX_DIVE = 7;
+/** the deepest the slime will dive (reaches the full coral seabed) */
+const MAX_DIVE = 14;
 /** one breath, in seconds */
-const BREATH = 26;
+const BREATH = 90;
 
 export class Player {
   readonly group = new THREE.Group();
@@ -115,6 +115,7 @@ export class Player {
     this.slime = new Slime();
     this.visual.add(this.slime.root);
     this.group.add(this.visual);
+    this.group.add(this.slime.shadowMesh);
     this.group.name = 'Player';
     this.pos.copy(spawn);
     this.pos.y = field.height(spawn.x, spawn.z);
@@ -385,9 +386,9 @@ export class Player {
     this.wasInWater = this.inWater;
     this.group.position.copy(this.pos);
     this.group.rotation.y = this.yaw;
-    // the blob shadow is only needed while the body is off the ground — on the
-    // ground the real shadow map does the job and a second blob reads as a stain
-    this.slime.contactBase = this.grounded && this.landTimer <= 0 ? 0 : 1;
+    // Keep the contact shadow crisp on dry ground; fade cleanly away when swimming or diving.
+    const waterFade = this.inWater ? clamp01(1 - Math.max(0, this.pos.y - groundNow) / 1.4) * 0.45 : 1;
+    this.slime.contactBase = (this.grounded ? 0.92 : 0.96) * waterFade;
 
     // the slime glances toward the camera when idle for that curious read
     if (this.state === 'idle') {
@@ -398,21 +399,41 @@ export class Player {
   }
 
   /**
-   * Borne by the water. Buoyancy settles the body at the surface; holding the dive
-   * key pulls it down as far as the floor (or MAX_DIVE) allows, and letting go
-   * brings it back up. Under the surface the stamina bar is the slime's breath:
-   * when it runs out the slime is carried up whether the key is held or not.
+   * Borne by the water. Holding Left Ctrl (`intent.dive`) dives smoothly downward
+   * all the way to the coral seabed; holding Space (`intent.rise`) swims actively
+   * upward; releasing lets gentle buoyancy float back up toward the surface.
    */
   private float(dt: number, intent: Intent, groundNow: number, floatY: number) {
-    const under = this.pos.y < floatY - 0.2;
+    const under = this.pos.y < floatY - 0.18;
+    const minY = Math.max(groundNow + 0.14, -MAX_DIVE);
     this.swimHold = intent.dive && this.stamina > 0.02;
-    const targetY = this.swimHold ? Math.max(groundNow + 0.1, -MAX_DIVE) : floatY;
-    this.pos.y = damp(this.pos.y, targetY, this.swimHold ? 2.6 : 4.4, dt);
+
+    if (this.swimHold) {
+      // Smooth responsive downward dive all the way to the coral seabed
+      const diveRate = 4.2;
+      this.pos.y = Math.max(minY, this.pos.y - diveRate * dt);
+    } else if (intent.rise && under) {
+      // Active upward swim toward the surface
+      const riseRate = 4.8;
+      this.pos.y = Math.min(floatY, this.pos.y + riseRate * dt);
+    } else if (under) {
+      // Near-neutral gentle buoyancy while breath lasts so exploring reefs feels relaxed
+      this.pos.y = damp(this.pos.y, floatY, this.stamina <= 0.02 ? 2.6 : 0.12, dt);
+    } else {
+      this.pos.y = damp(this.pos.y, floatY, 4.4, dt);
+    }
+    if (this.pos.y < minY) this.pos.y = minY;
+
     this.verticalVel = 0;
     if (under) {
       this.stamina = Math.max(0, this.stamina - dt / BREATH);
-      this.staminaCooldown = 0.8; // no getting it back while still under
+      this.staminaCooldown = 0.8;
     }
+  }
+
+  /** Updates the slime's ground contact shadow projection to follow the live sun/moon. */
+  setShadowLight(dirX: number, dirY: number, dirZ: number, strength: number) {
+    this.slime.setShadowLight(dirX, dirY, dirZ, strength);
   }
 
   /** Places the player on the ground — or on the water — exactly (used on spawn and after closing overlays). */

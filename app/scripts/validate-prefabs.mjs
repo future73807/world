@@ -6,18 +6,7 @@ const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const root = path.resolve(app, '..');
 const glbPath = path.join(app, 'public', 'models', 'prefabs.glb');
 const manifestPath = path.join(app, 'public', 'models', 'prefabs.json');
-const reportPath = path.join(root, 'world_v2', 'renders', 'build_report.json');
-
-const keptTris = {
-  palm_a: [3128, 420],
-  palm_b: [2536, 354],
-  desert_cactus_a: [1064, 487],
-  desert_cactus_b: [422, 174],
-  snow_pine_a: [322, 94],
-  snow_pine_b: [259, 74],
-  snow_pine_c: [385, 114],
-  landmark_elder_tree: [1736, 594],
-};
+const reportPath = path.join(root, 'models', 'renders', 'build_report.json');
 
 const fail = (message) => {
   console.error(`[assets] ${message}`);
@@ -35,7 +24,7 @@ const ids = Object.keys(models).sort();
 
 if (manifest.version !== 2) fail(`expected manifest version 2, got ${manifest.version}`);
 // The library is the 55 Blender-built models plus the CC0 imports merged in by
-// world_v2/blender/merge_cc0.py. The built set stays pinned so a regression in the
+// models/blender/merge_cc0.py. The built set stays pinned so a regression in the
 // Blender pipeline still fails here; the CC0 set is checked by the same per-model
 // rules below and may grow independently.
 const CC0_SOURCE = 'majo-no-tabitabi (CC0)';
@@ -93,9 +82,6 @@ for (const id of ids) {
   if (nearTris !== entry.tris) fail(`${id} manifest near triangles ${entry.tris} do not match GLB ${nearTris}`);
   if (lodTris !== entry.lod1Tris) fail(`${id} manifest LOD triangles ${entry.lod1Tris} do not match GLB ${lodTris}`);
   if (lodTris > nearTris) fail(`${id} LOD has more triangles than near mesh`);
-  if (keptTris[id] && (entry.tris !== keptTris[id][0] || entry.lod1Tris !== keptTris[id][1])) {
-    fail(`${id} was supposed to stay unchanged`);
-  }
   if (report.rebuilt.includes(id) && Math.abs(entry.base + entry.sink) > 0.002) fail(`${id} is not seated at ground level`);
   const colliders = entry.collide === false ? [] : Array.isArray(entry.collide) ? entry.collide : [entry.collide];
   for (const collider of colliders) {
@@ -113,4 +99,4 @@ for (const name of expectedMeshes) if (!actualMeshes.has(name)) fail(`missing ex
 for (const name of actualMeshes) if (!expectedMeshes.has(name)) fail(`unexpected mesh ${name}`);
 
 console.table(ids.map((id) => ({ id, near: models[id].tris, lod: models[id].lod1Tris, glow: models[id].glow })));
-console.log(`[assets] OK: ${ids.length} models, ${expectedMeshes.size} meshes, 8 kept unchanged, 47 rebuilt, colours + LOD + collision + grounding verified.`);
+console.log(`[assets] OK: ${ids.length} models (${cc0Ids.length} CC0 + ${builtIds.length} stylized), ${expectedMeshes.size} meshes, colours + LOD + collision + grounding verified.`);

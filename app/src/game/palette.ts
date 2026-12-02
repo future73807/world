@@ -13,11 +13,11 @@ export const PAL = {
   fog: 0xcbe7e6,
   mist: 0xe2f2ee,
 
-  // water
-  waterDeep: 0x0e4b5c,
-  waterMid: 0x1f7e8c,
-  waterShallow: 0x6fd9c6,
-  waterFoam: 0xecfbf4,
+  // water — rich sapphire deep sea -> luminous cerulean -> crystal turquoise shallows
+  waterDeep: 0x063ea8,
+  waterMid: 0x0c84e2,
+  waterShallow: 0x2ed8f2,
+  waterFoam: 0xf4fcff,
 
   // ground
   sandLight: 0xf2e6bf,

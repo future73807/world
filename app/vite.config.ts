@@ -7,19 +7,23 @@ import react from '@vitejs/plugin-react';
 // on disk instead of silently skipping every newly added id as "missing".
 const BUILD_STAMP = Date.now().toString(36);
 
+const env = (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+
 export default defineConfig({
   plugins: [react()],
   define: {
     __BUILD_STAMP__: JSON.stringify(BUILD_STAMP),
   },
   server: {
-    port: 5173,
+    host: '0.0.0.0',
+    port: Number(env.PORT || 3000),
     strictPort: true,
+    allowedHosts: true,
     // the game's own local server: AI provider settings, region jobs and the GLB
     // files Blender builds at runtime (see server/index.mjs)
     proxy: {
-      '/api': { target: 'http://127.0.0.1:8787', changeOrigin: false },
-      '/generated': { target: 'http://127.0.0.1:8787', changeOrigin: false },
+      '/api': { target: `http://127.0.0.1:${env.API_PORT || 8787}`, changeOrigin: false },
+      '/generated': { target: `http://127.0.0.1:${env.API_PORT || 8787}`, changeOrigin: false },
     },
   },
   build: {

@@ -1,8 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { bakeFog, drawPlayerArrow, paintFogLayer } from '../lib/mapArt';
+import { bakeFog, getPlayerArrowSprite, paintWorldMistPair } from '../lib/mapArt';
+import {
+  clampMapCenter,
+  computeInitialZoom,
+  computeMapEnvelope,
+  computeZoomMin,
+  MAP_ZOOM_MAX,
+  pxPerBu,
+} from '../lib/worldMapMath';
 import { mapPainter } from '../game/terrain';
-import { IslandField, TILE } from '../game/world';
-import { IconClose } from './icons';
+import { IslandField, TILE, tileOf } from '../game/world';
+import { IconClose, IconCreateMode } from './icons';
 import type { TileGrid } from './Hud';
 
 /** The part of the world the player has seen, as a rectangle in BU. */
@@ -14,354 +22,533 @@ export interface ExploredBounds {
 }
 
 interface WorldMapProps {
-  /** height field, used to bake the sheet on demand */
+  /** height field, used to bake high-zoom detail sheets on demand */
   field: IslandField | null;
+  /** already-baked world terrain canvas from Game so the map appears instantaneously */
+  baseMap?: HTMLCanvasElement | null;
+  baseSpan?: number;
   fog: HTMLCanvasElement | null;
   fogSpan: number;
   fogVersion: number;
-  /** the seen part of the world: the map may wander out to twice its reach, in every direction */
+  /** the seen part of the world */
   bounds: ExploredBounds | null;
   px: number;
   pz: number;
   yaw: number;
   /** the tile being generated right now, if any */
   grid?: TileGrid;
+  /** called when the user clicks any open-water spot while Create Mode is active */
+  onCreateAt?: (tx: number, tz: number) => void;
   onClose: () => void;
 }
 
 interface Sheet {
   cx: number;
   cz: number;
-  /** BU the sheet covers, edge to edge */
   span: number;
   canvas: HTMLCanvasElement;
-  /** false while the sheet is still being painted, row by row */
   done: boolean;
 }
 
-const BAKE_PX = 1024; // resolution the sheet is baked at
-const BASE_ZOOM = 118; // BU across the shorter screen axis at zoom 1
-const ZOOM_MAX = 4;
-const ZOOM_MIN_SPAN = 24; // the view never zooms out past this many BU
-const MIN_SEEN = 120; // a seen area counts as at least this wide, so a fresh world still has room around it
-const BAKE_ROWS = 36; // rows of the sheet painted per slice
-const CLOUD_PX = 256; // edge of the seamless cloud tile, before scaling
+const BAKE_PX = 512;
+const BAKE_ROWS = 48;
+const MIST_WORLD_PX = 320;
+const MIST_DRIFT_MS = 64; // ~15Hz soft world-space cloud drift when idle; ZERO raster work during drag
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 /**
- * Full-screen map: a sheet of the world you pan and zoom, the player arrow at its
- * true position, and cloud over everything not yet seen. The sheet is bounded by
- * what has been seen — it can be dragged and zoomed out to twice the seen area,
- * and no further — and carries no lattice: the mist ends on coastlines, the only
- * mark on it is the tile being opened right now.
+ * Full-screen interactive world map:
+ * - Zero-jank 60-120fps panning: world-space cached mist + opaque 2D canvas = 3 GPU blits/frame during drag
+ * - Default drag-only navigation; bottom-right toggle enables Create Mode (click open ocean to sculpt new islands)
+ * - Symmetrically bounded horizontal & vertical panning anchored to the explored continent
  */
 export function WorldMap({
-  field, fog, fogSpan, fogVersion, bounds, px, pz, yaw, grid, onClose,
+  field, baseMap, baseSpan, fog, fogSpan, fogVersion, bounds, px, pz, yaw, grid, onCreateAt, onClose,
 }: WorldMapProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const rectRef = useRef<{ left: number; top: number; width: number; height: number }>({
+    left: 0,
+    top: 0,
+    width: 0,
+    height: 0,
+  });
+
   const fogRef = useRef<{ version: number; canvas: HTMLCanvasElement } | null>(null);
-  /** the sheet being shown (possibly still painting) and the last finished one underneath it */
+  const mistCacheRef = useRef<{
+    masked: HTMLCanvasElement | null;
+    tile: HTMLCanvasElement | null;
+    fVer: number;
+    lastTime: number;
+  }>({
+    masked: null,
+    tile: null,
+    fVer: -1,
+    lastTime: 0,
+  });
   const sheetRef = useRef<Sheet | null>(null);
   const baseRef = useRef<Sheet | null>(null);
+  const oceanColorRef = useRef<{ src: HTMLCanvasElement | null; color: string }>({
+    src: null,
+    color: 'rgb(52, 134, 210)',
+  });
   const bakeGen = useRef(0);
   const bakeTimer = useRef(0);
-  const [sheet, setSheet] = useState<Sheet | null>(null);
-  const [zoom, setZoom] = useState(1);
-  const [center, setCenter] = useState({ x: 0, z: 0 });
+
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [dragging, setDragging] = useState(false);
+  const [createMode, setCreateMode] = useState(false);
+  const [hoverWater, setHoverWater] = useState<{ tx: number; tz: number } | null>(null);
+
+  const createModeRef = useRef(false);
+  createModeRef.current = createMode;
+
+  // Ref-driven camera state for butter-smooth panning & zooming (zero React re-renders during drag)
+  const viewRef = useRef({ cx: 0, cz: 0, zoom: 1, placed: false });
+  const lastAttrRef = useRef({ cx: NaN, cz: NaN, zoom: NaN });
+  const hoverTileRef = useRef<{ tx: number; tz: number } | null>(null);
+  const propsRef = useRef({ field, baseMap, baseSpan, fog, fogSpan, fogVersion, px, pz, yaw, grid });
+  propsRef.current = { field, baseMap, baseSpan, fog, fogSpan, fogVersion, px, pz, yaw, grid };
+
   const gesture = useRef<{ x: number; y: number; cx: number; cz: number; moved: boolean } | null>(null);
   const pinch = useRef<{ dist: number; zoom: number; mx: number; my: number; cx: number; cz: number } | null>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
-  const placed = useRef(false);
 
-  // What the map may show: the seen world, and as much again around it — twice
-  // its reach in every direction, so the sheet can be dragged just as far east as
-  // north. (Clamping to the seen rectangle itself left a world that fitted the
-  // frame with no room to move at all, and a long strip of one with room only up
-  // and down.) Seen as a strip, the room is squared off, not stretched.
-  const seen = useMemo(() => {
-    const b = bounds ?? { x0: -MIN_SEEN / 2, z0: -MIN_SEEN / 2, x1: MIN_SEEN / 2, z1: MIN_SEEN / 2 };
-    const span = Math.max(Math.max(b.x1 - b.x0, b.z1 - b.z0), MIN_SEEN);
-    return { cx: (b.x0 + b.x1) / 2, cz: (b.z0 + b.z1) / 2, hw: span, hh: span };
-  }, [bounds]);
+  const env = useMemo(() => computeMapEnvelope(bounds), [bounds]);
 
-  /** BU the view shows at a zoom, across and down. */
-  const viewBu = (z: number) => {
-    const scale = Math.min(size.w, size.h) / (BASE_ZOOM / z);
-    return { w: size.w / scale, h: size.h / scale };
-  };
-  /** the farthest out the view may go: when it fills the frame exactly */
-  const zoomMin = useMemo(() => {
-    const aspect = size.w / Math.max(1, size.h);
-    const byW = (seen.hw * 2) / Math.max(1, aspect);
-    const byH = (seen.hh * 2) / Math.max(1, 1 / aspect);
-    return BASE_ZOOM / Math.max(ZOOM_MIN_SPAN, Math.min(byW, byH));
-  }, [size.w, size.h, seen]);
-  /** keeps the view inside the frame: the sheet moves, the frame does not */
-  const clampCenter = (c: { x: number; z: number }, z: number) => {
-    const v = viewBu(z);
-    const mx = Math.max(0, seen.hw - v.w / 2);
-    const mz = Math.max(0, seen.hh - v.h / 2);
-    return { x: clamp(c.x, seen.cx - mx, seen.cx + mx), z: clamp(c.z, seen.cz - mz, seen.cz + mz) };
+  const sizeRef = useRef(size);
+  sizeRef.current = size;
+  const envRef = useRef(env);
+  envRef.current = env;
+
+  /** Schedules a background terrain sheet bake whenever zoomed in outside the cached sheet. */
+  const scheduleBake = (delayMs = 260) => {
+    const f = propsRef.current.field;
+    const { w, h } = sizeRef.current;
+    if (!f || w === 0 || h === 0) return;
+    if (gesture.current || pinch.current) return;
+
+    const v = viewRef.current;
+    const scale = pxPerBu(w, h, v.zoom);
+    // baseMap (512px) already looks crisp at normal zoom; only bake zoomed-in detail sheets
+    if (scale <= 2.35 && propsRef.current.baseMap) return;
+    const vw = w / scale;
+    const vh = h / scale;
+    const need = Math.max(vw, vh);
+    const cur = sheetRef.current;
+    const covers =
+      !!cur &&
+      cur.span >= vw &&
+      cur.span >= vh &&
+      Math.abs(cur.cx - v.cx) <= (cur.span - vw) / 2 &&
+      Math.abs(cur.cz - v.cz) <= (cur.span - vh) / 2;
+    if (covers && cur!.span <= need * 2.15) return;
+
+    window.clearTimeout(bakeTimer.current);
+    bakeTimer.current = window.setTimeout(() => {
+      if (gesture.current || pinch.current) return;
+      const gen = ++bakeGen.current;
+      const span = Math.max(50, need * 1.65);
+      const painter = mapPainter(f, BAKE_PX, span, v.cx, v.cz, true);
+      const next: Sheet = { cx: v.cx, cz: v.cz, span, canvas: painter.canvas, done: false };
+      sheetRef.current = next;
+
+      const slice = () => {
+        if (gen !== bakeGen.current) return;
+        if (gesture.current || pinch.current) {
+          window.setTimeout(slice, 48);
+          return;
+        }
+        if (painter.step(BAKE_ROWS)) {
+          painter.finish();
+          next.done = true;
+          baseRef.current = next;
+          return;
+        }
+        window.setTimeout(slice, 10);
+      };
+      slice();
+    }, delayMs);
   };
 
   useEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap) return;
-    const measure = () => setSize({ w: wrap.clientWidth, h: wrap.clientHeight });
+    const measure = () => {
+      const r = wrap.getBoundingClientRect();
+      rectRef.current = { left: r.left, top: r.top, width: r.width, height: r.height };
+      setSize({ w: Math.round(r.width), h: Math.round(r.height) });
+    };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(wrap);
-    return () => ro.disconnect();
+
+    const onWheelNative = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = rectRef.current;
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const curEnv = envRef.current;
+      const zMin = computeZoomMin(rect.width, rect.height, curEnv);
+      const curZ = viewRef.current.zoom;
+      const nextZ = clamp(curZ * Math.exp(-e.deltaY * 0.0015), zMin, MAP_ZOOM_MAX);
+      const was = pxPerBu(rect.width, rect.height, curZ);
+      const nowScale = pxPerBu(rect.width, rect.height, nextZ);
+      const ox = e.clientX - rect.left - rect.width * 0.5;
+      const oy = e.clientY - rect.top - rect.height * 0.5;
+      const cl = clampMapCenter(
+        viewRef.current.cx + ox * (1 / was - 1 / nowScale),
+        viewRef.current.cz + oy * (1 / was - 1 / nowScale),
+        nextZ,
+        rect.width,
+        rect.height,
+        curEnv,
+      );
+      viewRef.current.zoom = nextZ;
+      viewRef.current.cx = cl.cx;
+      viewRef.current.cz = cl.cz;
+      scheduleBake(260);
+    };
+    wrap.addEventListener('wheel', onWheelNative, { passive: false });
+    return () => {
+      ro.disconnect();
+      wrap.removeEventListener('wheel', onWheelNative);
+    };
   }, []);
 
-  // opening the map: the seen world with cloud around it, a step in from the
-  // farthest zoom so there is room to drag in every direction from the start
-  // (opened at the limit itself, the view already filled the frame across, and the
-  // sheet would only move up and down)
+  // Initialize framing once container size is known
   useEffect(() => {
-    if (placed.current || size.w === 0) return;
-    placed.current = true;
-    const aspect = size.w / Math.max(1, size.h);
-    const boxW = seen.hw * 2;
-    // the view's longer axis takes 72% of the frame's width: 1.4× room either way
-    const span = (boxW * 0.72) / Math.max(1, aspect);
-    setZoom(clamp(BASE_ZOOM / span, zoomMin, 1.5));
-    setCenter({ x: seen.cx, z: seen.cz });
-  }, [size, seen, zoomMin]);
+    if (size.w === 0 || size.h === 0) return;
+    const zMin = computeZoomMin(size.w, size.h, env);
+    if (!viewRef.current.placed) {
+      viewRef.current.placed = true;
+      viewRef.current.zoom = computeInitialZoom(size.w, size.h, env);
+      viewRef.current.cx = env.cx;
+      viewRef.current.cz = env.cz;
+    } else {
+      viewRef.current.zoom = clamp(viewRef.current.zoom, zMin, MAP_ZOOM_MAX);
+      const cl = clampMapCenter(viewRef.current.cx, viewRef.current.cz, viewRef.current.zoom, size.w, size.h, env);
+      viewRef.current.cx = cl.cx;
+      viewRef.current.cz = cl.cz;
+    }
+    scheduleBake(150);
+  }, [size.w, size.h, env, fogVersion]);
 
-  // after any zoom, and whenever the frame itself changes: the view stays inside it
   useEffect(() => {
-    setZoom((z) => {
-      const c = clamp(z, zoomMin, ZOOM_MAX);
-      return c === z ? z : c;
-    });
-    setCenter((c) => {
-      const k = clampCenter(c, zoom);
-      return k.x === c.x && k.z === c.z ? c : k;
-    });
-  }, [zoom, zoomMin, seen, size.w, size.h]);
-
-  // The sheet bakes lazily and DEFERRED, in slices. While you drag, the pending
-  // bake keeps being rescheduled, so the old sheet stays on screen and panning
-  // never stutters; once you pause, a sheet fitted to the new view is painted a
-  // few dozen rows at a time over the top of it.
-  useEffect(() => {
-    if (!field || size.w === 0) return;
-    if (dragging || pinch.current) return; // never bake mid-gesture
-    const cur = sheetRef.current;
-    const v = viewBu(zoom);
-    const need = Math.max(v.w, v.h);
-    const covers =
-      !!cur &&
-      cur.span >= v.w &&
-      cur.span >= v.h &&
-      Math.abs(cur.cx - center.x) <= (cur.span - v.w) / 2 &&
-      Math.abs(cur.cz - center.z) <= (cur.span - v.h) / 2;
-    // a sheet may be up to about twice as wide as the view needs; beyond that it is too coarse to look at
-    if (covers && cur!.span <= need * 2.1) return;
-    window.clearTimeout(bakeTimer.current);
-    bakeTimer.current = window.setTimeout(() => {
-      const gen = ++bakeGen.current;
-      // the sheet covers the view with room to pan inside it before another bake
-      const span = Math.max(40, need * 1.6);
-      const painter = mapPainter(field, BAKE_PX, span, center.x, center.z, true);
-      const next: Sheet = { cx: center.x, cz: center.z, span, canvas: painter.canvas, done: false };
-      sheetRef.current = next;
-      setSheet(next);
-      const slice = () => {
-        if (gen !== bakeGen.current) return; // a newer view has taken over
-        if (painter.step(BAKE_ROWS)) {
-          painter.finish();
-          const cur = sheetRef.current;
-          if (cur) {
-            cur.done = true;
-            baseRef.current = cur;
-          }
-          setSheet({ ...sheetRef.current! });
-          return;
-        }
-        setSheet({ ...next });
-        window.setTimeout(slice, 0);
-      };
-      slice();
-    }, 110);
-    return () => window.clearTimeout(bakeTimer.current);
-  }, [field, center.x, center.z, zoom, size.w, size.h, dragging, fogVersion]);
-
-  useEffect(
-    () => () => {
-      // leaving the page abandons any sheet still being painted
+    return () => {
       bakeGen.current++;
       window.clearTimeout(bakeTimer.current);
-    },
-    [],
-  );
+    };
+  }, []);
 
+  // Ultra-lightweight 60-120fps render loop: 3 GPU drawImage blits per drag frame
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || size.w === 0) return;
-    const dpr = Math.min(devicePixelRatio, 2);
-    const w = size.w;
-    const h = size.h;
-    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
-    }
-    const ctx = canvas.getContext('2d')!;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.globalAlpha = 1;
-    ctx.clearRect(0, 0, w, h);
+    let raf = 0;
+    const arrowSprite = getPlayerArrowSprite(25);
+    const arrowHalf = arrowSprite.width * 0.5;
 
-    const span = BASE_ZOOM / zoom; // BU across the shorter screen axis
-    const scale = Math.min(w, h) / span;
-    const toX = (x: number) => w / 2 + (x - center.x) * scale;
-    const toY = (z: number) => h / 2 + (z - center.z) * scale;
+    const render = (now: number) => {
+      const canvas = canvasRef.current;
+      const wrap = wrapRef.current;
+      const { w, h } = sizeRef.current;
+      if (canvas && w > 0 && h > 0) {
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+          ctxRef.current = canvas.getContext('2d', { alpha: false });
+        }
+        const ctx = ctxRef.current ?? (ctxRef.current = canvas.getContext('2d', { alpha: false }));
+        if (!ctx) {
+          raf = requestAnimationFrame(render);
+          return;
+        }
 
-    // Deep sea, in the very tone the baked sheet paints it: beyond the sheet the map
-    // is unseen water, under the same fog as the rest. A paler fill here used to
-    // leave two seas meeting along the sheet's own edges — straight lines running
-    // the height and width of the map.
-    ctx.fillStyle = 'rgb(116, 191, 210)';
-    ctx.fillRect(0, 0, w, h);
+        const { baseMap: bMap, baseSpan: bSp, fog: fg, fogSpan: fSp, fogVersion: fVer, px: playerX, pz: playerZ, yaw: playerYaw, grid: grd } = propsRef.current;
+        const v = viewRef.current;
+        const scale = pxPerBu(w, h, v.zoom);
+        const toX = (x: number) => w * 0.5 + (x - v.cx) * scale;
+        const toY = (z: number) => h * 0.5 + (z - v.cz) * scale;
+        const tSec = now * 0.001;
 
-    // the finished sheet, and over it the one being painted (its unpainted rows are clear)
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    for (const sh of [baseRef.current, sheet]) {
-      if (!sh) continue;
-      const half = sh.span / 2;
-      ctx.drawImage(sh.canvas, toX(sh.cx - half), toY(sh.cz - half), sh.span * scale, sh.span * scale);
-    }
+        // Only update camera dataset attributes when values actually change
+        const la = lastAttrRef.current;
+        if (wrap && (Math.abs(la.cx - v.cx) > 0.05 || Math.abs(la.cz - v.cz) > 0.05 || Math.abs(la.zoom - v.zoom) > 0.0005)) {
+          la.cx = v.cx;
+          la.cz = v.cz;
+          la.zoom = v.zoom;
+          wrap.dataset.cx = v.cx.toFixed(1);
+          wrap.dataset.cz = v.cz.toFixed(1);
+          wrap.dataset.zoom = v.zoom.toFixed(3);
+        }
 
-    // fog: ONE cloud field over the whole view, as far as the sea beneath it, with
-    // the seen area punched out. The mask's own edge is the frontier and the
-    // coastline, so no square of fog ever shows.
-    if (fog) {
-      if (!fogRef.current || fogRef.current.version !== fogVersion) {
-        fogRef.current = { version: fogVersion, canvas: bakeFog(fog) };
+        // Match ocean backdrop seamlessly to baseMap's deep-ocean edge pixel (zero seam)
+        if (bMap && oceanColorRef.current.src !== bMap) {
+          try {
+            const p = bMap.getContext('2d')?.getImageData(2, 2, 1, 1).data;
+            if (p && p[3] > 200) {
+              oceanColorRef.current.src = bMap;
+              oceanColorRef.current.color = `rgb(${p[0]}, ${p[1]}, ${p[2]})`;
+            }
+          } catch {
+            oceanColorRef.current.src = bMap;
+          }
+        }
+        ctx.fillStyle = oceanColorRef.current.color;
+        ctx.fillRect(0, 0, w, h);
+
+        // 1. Pre-baked world terrain blit (+ zoomed detail sheet if baked)
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'low';
+        if (bMap) {
+          const span = (bMap as HTMLCanvasElement & { worldSpan?: number }).worldSpan ?? bSp ?? fSp;
+          const half = span * 0.5;
+          ctx.drawImage(bMap, toX(-half), toY(-half), span * scale, span * scale);
+        }
+        if (scale > 2.2) {
+          for (const sh of [baseRef.current, sheetRef.current]) {
+            if (!sh || !sh.done) continue;
+            const half = sh.span * 0.5;
+            ctx.drawImage(sh.canvas, toX(sh.cx - half), toY(sh.cz - half), sh.span * scale, sh.span * scale);
+          }
+        }
+
+        // 2. Full-viewport seamless world-space coastal mist (GPU drawImage blits — ZERO raster work during drag!)
+        if (fg) {
+          if (!fogRef.current || fogRef.current.version !== fVer) {
+            fogRef.current = { version: fVer, canvas: bakeFog(fg) };
+          }
+          const f = fogRef.current.canvas;
+          const fSpan = (f as HTMLCanvasElement & { worldSpan?: number }).worldSpan ?? fSp;
+          const mc = mistCacheRef.current;
+          const isInteracting = !!(gesture.current || pinch.current);
+          const needsRefresh =
+            !mc.masked ||
+            !mc.tile ||
+            mc.fVer !== fVer ||
+            (!isInteracting && now - mc.lastTime >= MIST_DRIFT_MS);
+
+          if (needsRefresh) {
+            const pair = paintWorldMistPair(f, tSec, MIST_WORLD_PX);
+            mc.masked = pair.masked;
+            mc.tile = pair.tile;
+            mc.fVer = fVer;
+            mc.lastTime = now;
+          }
+
+          const mx = toX(-fSpan * 0.5);
+          const my = toY(-fSpan * 0.5);
+          const mw = Math.max(1, fSpan * scale);
+          if (mc.masked && mc.tile) {
+            // Tile the mathematically seamless unmasked mist across ALL visible outer cells so mist covers 100% of screen
+            const ix0 = Math.floor(-mx / mw);
+            const ix1 = Math.floor((w - mx) / mw);
+            const iy0 = Math.floor(-my / mw);
+            const iy1 = Math.floor((h - my) / mw);
+            for (let iy = iy0; iy <= iy1; iy++) {
+              const y0 = Math.round(my + iy * mw);
+              const y1 = Math.round(my + (iy + 1) * mw);
+              const th = y1 - y0;
+              if (th <= 0) continue;
+              for (let ix = ix0; ix <= ix1; ix++) {
+                const x0 = Math.round(mx + ix * mw);
+                const x1 = Math.round(mx + (ix + 1) * mw);
+                const tw = x1 - x0;
+                if (tw <= 0) continue;
+                const src = ix === 0 && iy === 0 ? mc.masked : mc.tile;
+                ctx.drawImage(src, x0, y0, tw, th);
+              }
+            }
+          }
+        }
+
+        // Hovered open-water creation reticle (ONLY shown when Create Mode is active)
+        const hTile = createModeRef.current ? hoverTileRef.current : null;
+        if (hTile && !grd?.gen) {
+          const cell = TILE * scale;
+          const sx = toX(hTile.tx * TILE - TILE * 0.5);
+          const sy = toY(hTile.tz * TILE - TILE * 0.5);
+          const rad = Math.min(14, cell * 0.14);
+          ctx.save();
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+          ctx.beginPath();
+          ctx.roundRect(sx, sy, cell, cell, rad);
+          ctx.fill();
+          ctx.setLineDash([8, 6]);
+          ctx.lineDashOffset = -tSec * 16;
+          ctx.lineWidth = 2.2;
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.96)';
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Generating tile pulse highlight
+        if (grd?.gen) {
+          const cell = TILE * scale;
+          const sx = toX(grd.gen.x * TILE - TILE * 0.5);
+          const sy = toY(grd.gen.z * TILE - TILE * 0.5);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
+          ctx.beginPath();
+          ctx.roundRect(sx, sy, cell, cell, Math.min(14, cell * 0.12));
+          ctx.fill();
+          ctx.lineWidth = 2.6;
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.98)';
+          ctx.stroke();
+        }
+
+        // 3. Player position arrow (single cached sprite blit)
+        ctx.save();
+        ctx.translate(toX(playerX), toY(playerZ));
+        ctx.rotate(-playerYaw);
+        ctx.drawImage(arrowSprite, -arrowHalf, -arrowHalf);
+        ctx.restore();
       }
-      const f = fogRef.current.canvas;
-      const fSpan = (f as HTMLCanvasElement & { worldSpan?: number }).worldSpan ?? fogSpan;
-      const mx = toX(-fSpan / 2);
-      const my = toY(-fSpan / 2);
-      const mw = fSpan * scale;
-      const tileScale = Math.max(0.4, Math.min(2.2, scale * 0.6));
-      const period = CLOUD_PX * tileScale;
-      const layer = paintFogLayer(
-        Math.round(w),
-        Math.round(h),
-        // drawn in MASK-SPACE, so destination-out samples its own soft alpha: seen
-        // ground becomes transparent, everything else stays cloud
-        (c) => {
-          c.imageSmoothingEnabled = true;
-          c.drawImage(f, mx, my, mw, mw);
-        },
-        // pinned to the world, so the cloud travels with the land when the sheet is dragged
-        {
-          tileScale,
-          originX: (((toX(0)) % period) + period) % period,
-          originY: (((toY(0)) % period) + period) % period,
-          maskRect: { x: mx, y: my, w: mw, h: mw },
-        },
-      );
-      ctx.drawImage(layer, 0, 0, w, h);
-    }
+      raf = requestAnimationFrame(render);
+    };
 
-    // the only mark on the sheet: the tile being opened right now
-    if (grid?.gen) {
-      const cell = TILE * scale;
-      const sx = toX(grid.gen.x * TILE - TILE / 2);
-      const sy = toY(grid.gen.z * TILE - TILE / 2);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
-      ctx.beginPath();
-      ctx.roundRect(sx, sy, cell, cell, Math.min(14, cell * 0.12));
-      ctx.fill();
-      ctx.lineWidth = 2.6;
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.98)';
-      ctx.stroke();
-    }
+    raf = requestAnimationFrame(render);
+    return () => cancelAnimationFrame(raf);
+  }, []);
 
-    // player: drawn at its REAL world position — the map is a stable world sheet
-    // you pan around, and the arrow travels across it with you
-    ctx.save();
-    ctx.translate(toX(px), toY(pz));
-    const pad = ctx.createRadialGradient(0, 0, 2, 0, 0, 27);
-    pad.addColorStop(0, 'rgba(255,255,255,0.82)');
-    pad.addColorStop(0.66, 'rgba(255,255,255,0.26)');
-    pad.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.beginPath();
-    ctx.arc(0, 0, 27, 0, Math.PI * 2);
-    ctx.fillStyle = pad;
-    ctx.fill();
-    ctx.rotate(-yaw);
-    drawPlayerArrow(ctx, 26);
-    ctx.restore();
-  }, [sheet, fog, fogSpan, fogVersion, center, zoom, px, pz, yaw, size, grid]);
+  /** Converts screen client coordinates into world (wx, wz) using cached rect (zero reflow). */
+  const screenToWorld = (clientX: number, clientY: number) => {
+    const rect = rectRef.current;
+    const scale = pxPerBu(rect.width, rect.height, viewRef.current.zoom);
+    return {
+      wx: viewRef.current.cx + (clientX - rect.left - rect.width * 0.5) / scale,
+      wz: viewRef.current.cz + (clientY - rect.top - rect.height * 0.5) / scale,
+    };
+  };
 
-  /** px per BU on screen at a zoom */
-  const pxPerBu = (rect: { width: number; height: number }, z: number) => Math.min(rect.width, rect.height) / (BASE_ZOOM / z);
+  /** Checks if a world point sits over open water where a new region may be created. */
+  const waterTileAt = (wx: number, wz: number): { tx: number; tz: number } | null => {
+    const f = propsRef.current.field;
+    if (!f) return null;
+    if (f.height(wx, wz) >= -0.2) return null;
+    const [tx, tz] = tileOf(wx, wz);
+    const existing = f.get(tx, tz);
+    if (existing && existing.biome !== 'ocean' && existing.land >= 0.45) return null;
+    return { tx, tz };
+  };
 
-  /** one finger drags the sheet; two pinch to zoom, around the point between them */
   const track = (e: React.PointerEvent<HTMLDivElement>) => {
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const [a, b] = [...pointers.current.values()];
     if (a && b) {
       gesture.current = null;
-      pinch.current = { dist: Math.hypot(b.x - a.x, b.y - a.y) || 1, zoom, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, cx: center.x, cz: center.z };
+      pinch.current = {
+        dist: Math.hypot(b.x - a.x, b.y - a.y) || 1,
+        zoom: viewRef.current.zoom,
+        mx: (a.x + b.x) * 0.5,
+        my: (a.y + b.y) * 0.5,
+        cx: viewRef.current.cx,
+        cz: viewRef.current.cz,
+      };
       return;
     }
-    gesture.current = { x: e.clientX, y: e.clientY, cx: center.x, cz: center.z, moved: false };
+    gesture.current = { x: e.clientX, y: e.clientY, cx: viewRef.current.cx, cz: viewRef.current.cz, moved: false };
+    hoverTileRef.current = null;
     setDragging(true);
+  };
+
+  const toggleCreateMode = () => {
+    setCreateMode((prev) => {
+      const next = !prev;
+      if (!next) {
+        hoverTileRef.current = null;
+        setHoverWater(null);
+      }
+      return next;
+    });
   };
 
   return (
     <div className="map-page">
       <div
-        className={`map-sheet ${dragging ? 'dragging' : ''}`}
+        className={`map-sheet ${dragging ? 'dragging' : createMode && hoverWater ? 'can-create' : createMode ? 'create-mode' : ''}`}
+        data-testid="world-map-sheet"
+        data-create-mode={createMode ? 'on' : 'off'}
         ref={wrapRef}
         onPointerDown={(e) => {
-          // never start a drag from a control — the sheet uses pointer capture,
-          // which would swallow the button's click entirely
           if ((e.target as HTMLElement).closest('button')) return;
           (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
           track(e);
         }}
         onPointerMove={(e) => {
-          const rect = wrapRef.current!.getBoundingClientRect();
-          const scale = Math.min(rect.width, rect.height) / (BASE_ZOOM / zoom);
+          const rect = rectRef.current;
+          if (rect.width <= 0 || rect.height <= 0) return;
+          const curEnv = envRef.current;
+          const zMin = computeZoomMin(rect.width, rect.height, curEnv);
+
           if (pinch.current) {
             pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
             const [a, b] = [...pointers.current.values()];
             const p = pinch.current;
             if (!a || !b || !p) return;
-            const z = clamp(p.zoom * (Math.hypot(b.x - a.x, b.y - a.y) / p.dist), zoomMin, ZOOM_MAX);
-            setZoom(z);
-            // the world point that sat between the fingers when they came down stays
-            // under the midpoint, however far apart they are now
-            const was = pxPerBu(rect, p.zoom);
-            const now = pxPerBu(rect, z);
-            const wx = p.cx + (p.mx - rect.left - rect.width / 2) / was;
-            const wz = p.cz + (p.my - rect.top - rect.height / 2) / was;
-            setCenter(clampCenter({ x: wx - ((a.x + b.x) / 2 - rect.left - rect.width / 2) / now, z: wz - ((a.y + b.y) / 2 - rect.top - rect.height / 2) / now }, z));
+            const z = clamp(p.zoom * (Math.hypot(b.x - a.x, b.y - a.y) / p.dist), zMin, MAP_ZOOM_MAX);
+            const was = pxPerBu(rect.width, rect.height, p.zoom);
+            const nowScale = pxPerBu(rect.width, rect.height, z);
+            const wx = p.cx + (p.mx - rect.left - rect.width * 0.5) / was;
+            const wz = p.cz + (p.my - rect.top - rect.height * 0.5) / was;
+            const cl = clampMapCenter(
+              wx - ((a.x + b.x) * 0.5 - rect.left - rect.width * 0.5) / nowScale,
+              wz - ((a.y + b.y) * 0.5 - rect.top - rect.height * 0.5) / nowScale,
+              z,
+              rect.width,
+              rect.height,
+              curEnv,
+            );
+            viewRef.current.zoom = z;
+            viewRef.current.cx = cl.cx;
+            viewRef.current.cz = cl.cz;
             return;
           }
+
           const d = gesture.current;
-          if (!d) return;
-          const dx = e.clientX - d.x;
-          const dy = e.clientY - d.y;
-          if (Math.abs(dx) + Math.abs(dy) > 4) d.moved = true;
-          if (d.moved) setCenter(clampCenter({ x: d.cx - dx / scale, z: d.cz - dy / scale }, zoom));
+          if (d) {
+            const dx = e.clientX - d.x;
+            const dy = e.clientY - d.y;
+            if (Math.abs(dx) + Math.abs(dy) > 4) d.moved = true;
+            if (d.moved) {
+              const scale = pxPerBu(rect.width, rect.height, viewRef.current.zoom);
+              const cl = clampMapCenter(
+                d.cx - dx / scale,
+                d.cz - dy / scale,
+                viewRef.current.zoom,
+                rect.width,
+                rect.height,
+                curEnv,
+              );
+              viewRef.current.cx = cl.cx;
+              viewRef.current.cz = cl.cz;
+            }
+            return;
+          }
+
+          // Only run open-water hit-testing when Create Mode is explicitly active
+          if (!createModeRef.current) return;
+          const { wx, wz } = screenToWorld(e.clientX, e.clientY);
+          const wt = waterTileAt(wx, wz);
+          const prev = hoverTileRef.current;
+          hoverTileRef.current = wt;
+          if ((prev?.tx ?? null) !== (wt?.tx ?? null) || (prev?.tz ?? null) !== (wt?.tz ?? null)) {
+            setHoverWater(wt);
+          }
         }}
         onPointerUp={(e) => {
+          const d = gesture.current;
+          const wasClick = d && !d.moved && pointers.current.size === 1;
           pointers.current.delete(e.pointerId);
           if (pointers.current.size < 2) pinch.current = null;
           if (pointers.current.size === 0) {
             gesture.current = null;
             setDragging(false);
+            scheduleBake(260);
+          }
+          if (wasClick && createModeRef.current && onCreateAt) {
+            const { wx, wz } = screenToWorld(e.clientX, e.clientY);
+            const wt = waterTileAt(wx, wz);
+            if (wt) onCreateAt(wt.tx, wt.tz);
           }
         }}
         onPointerCancel={(e) => {
@@ -370,29 +557,38 @@ export function WorldMap({
           if (pointers.current.size === 0) {
             gesture.current = null;
             setDragging(false);
+            scheduleBake(260);
           }
         }}
-        onWheel={(e) => {
-          e.preventDefault();
-          // around the pointer, not the middle of the screen: the world point under
-          // it stays under it, so zooming in is aiming as well
-          const rect = wrapRef.current!.getBoundingClientRect();
-          const z = clamp(zoom * Math.exp(-e.deltaY * 0.0016), zoomMin, ZOOM_MAX);
-          const was = pxPerBu(rect, zoom);
-          const now = pxPerBu(rect, z);
-          const ox = e.clientX - rect.left - rect.width / 2;
-          const oy = e.clientY - rect.top - rect.height / 2;
-          setZoom(z);
-          setCenter((c) => clampCenter({ x: c.x + ox * (1 / was - 1 / now), z: c.z + oy * (1 / was - 1 / now) }, z));
+        onPointerLeave={() => {
+          if (hoverTileRef.current) {
+            hoverTileRef.current = null;
+            setHoverWater(null);
+          }
         }}
       >
         <canvas ref={canvasRef} className="map-canvas" />
       </div>
 
-      {/* the only chrome on the page: one close button, outside the drag surface */}
+      {/* Bottom-right Create Mode toggle button (default mode is pure drag/pan) */}
+      {onCreateAt && (
+        <button
+          type="button"
+          className={`map-create-btn ctl ${createMode ? 'active' : ''}`}
+          aria-pressed={createMode}
+          aria-label={createMode ? '退出创造模式' : '开启创造模式'}
+          title={createMode ? '点击蓝色海域开拓新岛，再次点击退出创造模式' : '开启创造模式，点击蓝色海域开拓新岛'}
+          onClick={toggleCreateMode}
+        >
+          <IconCreateMode size={17} />
+          <span>创造模式</span>
+        </button>
+      )}
+
       <button className="close-btn map-close ctl" onClick={onClose} aria-label="关闭地图">
         <IconClose size={26} />
       </button>
     </div>
   );
 }
+

@@ -1,8 +1,6 @@
 import * as THREE from 'three';
-import { IslandField, DEFAULT_WORLD, worldWithSeed, WorldSettings, TILE, CHUNK, chunkKey, FrontierTile, TileState, TileSpec, SavedWorld, tileBounds, tileOf, connectTiles } from './world';
+import { IslandField, DEFAULT_WORLD, worldWithSeed, WorldSettings, TILE, CHUNK, FrontierTile, TileState, TileSpec, SavedWorld, tileBounds, tileOf, connectTiles } from './world';
 import {
-  buildCliff,
-  renderMinimapCanvas,
   mapPainter,
   MapPainter,
   TerrainChunks,
@@ -15,12 +13,14 @@ import {
   terrainMaterial,
   coastOutward,
 } from './terrain';
-import { buildSky, buildFarIslets, buildMistAlong, updateMistRing, setMistOpacity, buildFormingMist, updateFormingMist, MistStation } from './env';
+import { buildSky, buildMistAlong, updateMistRing, setMistOpacity, buildFormingMist, updateFormingMist, MistStation } from './env';
+import { DayNightSky, sampleDayNight, formatClock } from './daynight';
 import { compassName } from './biomes';
 import { Water } from './water';
 import { SwimFx } from './swimfx';
-import { AssetLibrary, ModelEntry } from './assets';
-import { PropSet, PropRenderer, scatterTile, PropInstance, Avoid } from './props';
+import { UnderwaterWorld } from './underwater';
+import { AssetLibrary, ModelEntry, setPropUnderwaterState } from './assets';
+import { PropSet, PropRenderer, scatterTile, scatterUnderwater, UNDERWATER_TILE_KEY, PropInstance, Avoid } from './props';
 import { revealTile } from './reveal';
 import { aiApi, sleep, RegionPayload, RegionResult } from './aiClient';
 import { PAL, SUN_DIR } from './palette';
@@ -34,7 +34,7 @@ export interface GameCallbacks {
   onMinimapReady?: (canvas: HTMLCanvasElement) => void;
   /** fires when a tile is generated (the count includes the birth block) */
   onRegionCount?: (n: number) => void;
-  /** fires ~10x/s: position, camera yaw and locomotion state for HUD widgets */
+  /** fires ~10x/s: position, camera yaw, locomotion and day-night state for HUD widgets */
   onTick?: (s: GameTick) => void;
   /** every change of the region-generation state machine */
   onGenerate?: (g: GenState) => void;
@@ -52,9 +52,17 @@ export interface GameTick {
   inWater: boolean;
   /** the eye is under the surface: the world is seen through water */
   underwater: boolean;
+  /** 0..1 time of day */
+  dayTime: number;
+  /** HH:MM formatted clock */
+  dayClock: string;
+  /** Chinese time-of-day label (清晨/晴昼/黄昏/星夜 etc.) */
+  dayPhase: string;
+  /** whether the day-night cycle is paused */
+  dayPaused: boolean;
 }
 
-/** Life cycle of one E-key region generation. */
+/** Life cycle of one E-key or map-click region generation. */
 export interface GenState {
   active: boolean;
   stage: string;
@@ -68,16 +76,13 @@ export interface GenState {
 }
 
 const SPAWN = new THREE.Vector3(0, 0, 12);
-const CLEAR_TINT = new THREE.Color(0xffffff);
-const UNDERWATER_TINT = new THREE.Color(0x2a93a6);
-const SAVE_KEY = 'mist.world.v1';
-const BIRTH_SEED = DEFAULT_WORLD.seed;
+const UNDERWATER_FOG_DAY = new THREE.Color(0x0f5e7a);
+const UNDERWATER_FOG_NIGHT = new THREE.Color(0x041c2c);
+const SAVE_KEY = 'mist.world.v2';
 /** how close (BU) to a frontier border the player must stand to open the tile beyond it */
-const REACH = 10;
+const REACH = 15;
 /** chunks around a new tile whose ground can change (the tile blend is ~6 BU wide) */
 const BLEND_CHUNKS = 5;
-
-const _openingFocus = new THREE.Vector3();
 
 function disposeTree(o: THREE.Object3D) {
   o.traverse((c) => {
@@ -98,6 +103,9 @@ export class Game {
   private water: Water | null = null;
   /** ripples and bubbles around the slime */
   private swimFx = new SwimFx();
+  /** living underwater reef ecosystem: kelp, anemones, clams, fish, jellyfish, manta rays, sunbeams */
+  private underwaterWorld = new UnderwaterWorld();
+  private underwaterFogColor = new THREE.Color(0x167892);
   /** the eye is under the surface: the world is seen through water */
   underwater = false;
   /**
@@ -107,8 +115,6 @@ export class Game {
    */
   private veil = 1;
   private veilOpening = false;
-  private bootRaf = 0;
-  private bootLast = 0;
   private mistTime = 0;
   /** clouds drifting over the island while it is being made; they thin out as the mist parts */
   private bootMist: THREE.Group[] = [];
@@ -142,8 +148,6 @@ export class Game {
   readonly library = new AssetLibrary();
   private props = new PropSet();
   private propRenderer: PropRenderer;
-  private birthGeos = new Map<string, THREE.BufferGeometry>();
-  private birthHeights = new Map<number, Float32Array>();
   private missingModels = new Set<string>();
 
   /** objects that belong to the current world (cleared on reset), unlike sky/sea */
@@ -161,10 +165,21 @@ export class Game {
   private fogLayers: THREE.Mesh[] = [];
   private tickAccum = 0;
   private fog!: THREE.Fog;
-  /** the shadow-casting sun; its box travels with the player */
+  /** the shadow-casting sun/moon directional light; its box travels with the player */
   private sun!: THREE.DirectionalLight;
+  private hemi!: THREE.HemisphereLight;
+  private fillLight!: THREE.DirectionalLight;
+  private rimLight!: THREE.DirectionalLight;
+  private daySky!: DayNightSky;
+  /** 0..1 normalized 24h cycle (0.42 = ~10:05 bright morning) */
+  dayTime = 0.42;
+  dayPaused = false;
+  private readonly dayDuration = 8640; // 10× real-time (86,400s / 10 = 144 min per 24h cycle)
+  private liveSunDir = new THREE.Vector3(SUN_DIR.x, SUN_DIR.y, SUN_DIR.z).normalize();
+  private liveFogColor = new THREE.Color(0xedf7ff);
+  private resetting = false;
   /** where the sun's shadow box was last centred, snapped to whole BU */
-  private sunAt = { x: 1e9, z: 1e9 };
+  private sunAt = { x: 1e9, z: 1e9, dirHash: '' };
   private host: HTMLElement;
   private settings = {
     renderPrecision: 1.5,
@@ -180,6 +195,7 @@ export class Game {
     coneDeg: 60,
   };
   fpsCap = 0;
+  readonly isSoftwareGl: boolean;
   /**
    * Analytic occluders: every tree/rock keeps a cheap cylinder so the camera can
    * test the whole focus→eye segment without raycasting merged instanced geometry.
@@ -215,19 +231,84 @@ export class Game {
     // Debug handle for the browser-side asset check: a headless screenshot cannot
     // distinguish "placed but out of draw range" from "never placed".
     (window as unknown as { __stats?: () => unknown }).__stats = () => this.stats;
+    (window as unknown as { __inspect?: unknown }).__inspect = {
+      summary: () => ({
+        underwater: this.underwaterWorld.summary,
+        fauna: this.propRenderer.faunaPositions().slice(0, 24),
+        underwaterProps: this.props.byTile.get(UNDERWATER_TILE_KEY)?.length ?? 0,
+      }),
+      diveToReef: () => {
+        if (!this.player || !this.cam) return null;
+        const spot = this.underwaterWorld.featuredReefSpot();
+        if (!spot) return null;
+        const floorY = this.field.height(spot.x, spot.z);
+        const y = Math.min(-1.8, Math.max(floorY + 0.9, spot.y));
+        this.player.pos.set(spot.x, y, spot.z);
+        this.player.inWater = true;
+        this.player.grounded = true;
+        this.player.verticalVel = 0;
+        this.player.group.position.copy(this.player.pos);
+        // Aim camera slightly downward across the coral garden, kelp, and fish
+        this.cam.frame(0.8, 0.05, 5.4);
+        this.cam.snap(this.player.pos);
+        this.camera.position.y = Math.min(-0.65, Math.max(this.field.height(this.camera.position.x, this.camera.position.z) + 0.65, y + 0.55));
+        this.camera.lookAt(spot.x, y - 0.15, spot.z);
+        this.underwater = this.camera.position.y < 0;
+        this.propRenderer.update(this.player.pos.x, this.player.pos.z, true);
+        return { x: spot.x, y, z: spot.z, floorY, camY: this.camera.position.y };
+      },
+      frameAnimal: (modelId = 'cc0_cat') => {
+        if (!this.player || !this.cam) return null;
+        const list = this.propRenderer.faunaPositions();
+        const target = list.find((a) => a.model === modelId) ?? list[0];
+        if (!target) return null;
+        this.player.pos.set(target.x + 2.4, this.field.height(target.x + 2.4, target.z + 2.2), target.z + 2.2);
+        this.player.group.position.copy(this.player.pos);
+        this.cam.frame(0.65, 0.18, 3.5);
+        this.cam.snap(new THREE.Vector3(target.x, target.y, target.z));
+        this.propRenderer.update(target.x, target.z, true);
+        return target;
+      },
+      reefFromAbove: () => {
+        if (!this.player || !this.cam) return null;
+        const spot = this.underwaterWorld.featuredReefSpot();
+        if (!spot) return null;
+        this.player.pos.set(spot.x, -0.45, spot.z);
+        this.player.inWater = true;
+        this.player.group.position.copy(this.player.pos);
+        this.cam.frame(0.7, 0.55, 8.8);
+        this.cam.snap(this.player.pos);
+        this.propRenderer.update(spot.x, spot.z, true);
+        return spot;
+      },
+    };
+
+    const isSoftwareGl = (() => {
+      try {
+        const probe = document.createElement('canvas');
+        const gl = probe.getContext('webgl2') || probe.getContext('webgl');
+        if (!gl) return false;
+        const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+        const str = (dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) || '';
+        return /swiftshader|llvmpipe|software|mesa|lavapipe/i.test(String(str));
+      } catch {
+        return false;
+      }
+    })();
+    this.isSoftwareGl = isSoftwareGl;
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: !isSoftwareGl,
       powerPreference: 'high-performance',
       // transparent canvas: the cartoon sky is the host's painted CSS gradient
       // behind the world — pure texture/effect, no dome geometry, no wash
       alpha: true,
     });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(devicePixelRatio, 2));
     this.renderer.setSize(canvasHost.clientWidth, canvasHost.clientHeight);
     this.renderer.setClearColor(0x000000, 0);
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.enabled = !isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.95;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -254,7 +335,7 @@ export class Game {
   }
 
   /** Builds the world. Resolves once the first frame can be drawn. */
-  static async create(host: HTMLElement, input: InputController, cbs: GameCallbacks = {}, onBoot?: (text: string) => void): Promise<Game> {
+  static async create(host: HTMLElement, input: InputController, cbs: GameCallbacks = {}, onBoot?: (progress: number, text: string) => void): Promise<Game> {
     const g = new Game(host, input, cbs);
     await g.init(onBoot);
     return g;
@@ -262,59 +343,73 @@ export class Game {
 
   private camPreset: string | null = null;
 
-  private async init(onBoot?: (text: string) => void) {
-    // The world goes on screen at once — sky, haze and a few clouds drifting over
-    // the place the island will rise from — and the loading text sits over it.
-    this.startBootLoop();
-    try {
-      onBoot?.('正在加载 Blender 模型库…');
-      const [count] = await Promise.all([
-        this.library.loadPrefabs().catch((e) => {
-          console.error('[assets] prefab library could not be loaded', e);
-          return 0;
-        }),
-        this.loadBirthTerrain(),
-      ]);
-      this.ensureField();
-      const restored = await this.restoreBuiltModels();
-      await this.buildWorld(onBoot, count, restored);
-    } finally {
-      this.stopBootLoop();
-    }
+  async init(onBoot?: (progress: number, text: string) => void) {
+    // LoadingScreen completely veils the viewport with marshmallow clouds while building;
+    // skip burning CPU/GPU on background WebGL frames until the world is assembled.
+    if (this.disposed) return;
+    onBoot?.(0.08, '正在唤醒迷雾中的群岛模型库…');
+    await Game.beat();
+    if (this.disposed) return;
+    const count = await this.library.loadPrefabs().catch((e) => {
+      console.error('[assets] prefab library could not be loaded', e);
+      return 0;
+    });
+    if (this.disposed) return;
+    onBoot?.(0.32, `已唤醒 ${count} 件生态与建筑模型，正在绘制山海版图…`);
+    this.ensureField();
+    const restored = await this.restoreBuiltModels();
+    if (this.disposed) return;
+    await this.buildWorld(onBoot, count, restored);
+    if (this.disposed) return;
+    // Draw the very first live frame right before the marshmallow clouds part
+    this.renderer.render(this.scene, this.camera);
+    onBoot?.(1, '云雾散尽，准备登岛…');
   }
 
   /**
-   * One frame's wait between the stages of the world build, so the mist keeps
-   * moving and the loading text can change while the island is made. A hidden tab
-   * never asks for a frame, so the wait also ends on a timer.
+   * Yields cleanly back to the browser UI event loop between build stages so
+   * the loading progress bar and marshmallow clouds animate smoothly without
+   * ever blocking on WebGL frame cadence.
    */
   private static async beat(): Promise<void> {
     await new Promise<void>((resolve) => {
-      const timer = window.setTimeout(resolve, 60);
-      requestAnimationFrame(() => {
-        window.clearTimeout(timer);
-        resolve();
-      });
+      window.setTimeout(resolve, 16);
     });
   }
 
-  /** Draws the unfinished world while it is being made: sky, haze, and the clouds over the island. */
-  private startBootLoop() {
-    this.bootLast = performance.now();
-    const tick = (now: number) => {
-      const dt = Math.min(0.05, (now - this.bootLast) / 1000);
-      this.bootLast = now;
-      this.updateOpeningMist(dt);
-      if (!this.cam) this.placeOpeningEye(_openingFocus.set(0, this.field ? this.field.height(0, 12) : 2.3, 12));
-      this.renderer.render(this.scene, this.camera);
-      this.bootRaf = requestAnimationFrame(tick);
+  /** Paces software WebGL (SwiftShader/llvmpipe) so it never starves the browser compositor; no-op on hardware GPUs. */
+  scheduleNextFrame(fn: (now: number) => void): () => void {
+    if (!this.isSoftwareGl) {
+      const id = requestAnimationFrame(fn);
+      return () => cancelAnimationFrame(id);
+    }
+    let cancelled = false;
+    let timer = 0;
+    let rafId = 0;
+    const gl = this.renderer.getContext();
+    const isGl2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
+    const sync = isGl2 ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
+    if (sync) gl.flush();
+    const wait = () => {
+      if (cancelled) return;
+      if (sync && isGl2 && gl.getSyncParameter(sync, gl.SYNC_STATUS) === gl.UNSIGNALED) {
+        timer = window.setTimeout(wait, 16);
+        return;
+      }
+      if (sync && isGl2) gl.deleteSync(sync);
+      timer = window.setTimeout(() => {
+        if (!cancelled) rafId = requestAnimationFrame(fn);
+      }, 120);
     };
-    this.bootRaf = requestAnimationFrame(tick);
-  }
-
-  private stopBootLoop() {
-    cancelAnimationFrame(this.bootRaf);
-    this.bootRaf = 0;
+    wait();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      cancelAnimationFrame(rafId);
+      if (sync && isGl2) {
+        try { gl.deleteSync(sync); } catch { /* ignore */ }
+      }
+    };
   }
 
   /** Where the opening shot looks from, before the gameplay camera exists to place it. */
@@ -341,9 +436,11 @@ export class Game {
     if (!this.bootMist.length) return;
     if (this.veilOpening) this.veil = Math.max(0, this.veil - dt / 2.8);
     const k = this.veil * this.veil * (3 - 2 * this.veil); // smoothstep: it lingers, then clears quickly
-    this.fog.near = lerp(24, 6, k);
-    this.fog.far = lerp(this.settings.fogDistance, 46, k);
-    this.fog.color.copy(CLEAR_TINT);
+    if (!this.underwater) {
+      this.fog.near = lerp(24, 6, k);
+      this.fog.far = lerp(this.settings.fogDistance, 46, k);
+      this.fog.color.copy(this.liveFogColor);
+    }
     const eye = this.veil < 0.999 ? this.camera.position : undefined;
     for (const g of this.bootMist) {
       updateFormingMist(g, t, eye);
@@ -352,35 +449,7 @@ export class Game {
   }
 
   /**
-   * The birth island's terrain as the Blender project exported it: chunk meshes
-   * plus the height grid of each chunk (so hand edits in the .blend are what the
-   * slime walks on). Absent files simply fall back to browser-built meshes.
-   */
-  private async loadBirthTerrain() {
-    try {
-      const res = await fetch('/terrain/birth_index.json');
-      if (!res.ok) return;
-      const idx = (await res.json()) as { seed: number; grid: number; chunks: [number, number][] };
-      if (idx.seed !== BIRTH_SEED) return;
-      const [geos, buf] = await Promise.all([
-        this.library.loadTerrain('/terrain/birth.glb'),
-        fetch('/terrain/birth_heights.bin').then((r) => r.arrayBuffer()),
-      ]);
-      const all = new Float32Array(buf);
-      const n = idx.grid * idx.grid;
-      idx.chunks.forEach(([cx, cz], k) => {
-        const g = geos.get(`${cx},${cz}`);
-        if (g) this.birthGeos.set(`${cx},${cz}`, g);
-        this.birthHeights.set(chunkKey(cx, cz), all.slice(k * n, k * n + n));
-      });
-      console.info(`[terrain] ${this.birthGeos.size} chunks from Blender (${idx.grid}×${idx.grid} heights each)`);
-    } catch (e) {
-      console.info('[terrain] no Blender export found, building terrain in the browser', e);
-    }
-  }
-
-  /**
-   * Models Blender built for regions of an earlier session are fetched again by
+   * Models built for regions of an earlier session are fetched again by
    * the address the save kept for them. A file that is gone only costs that model.
    */
   private async restoreBuiltModels(): Promise<number> {
@@ -390,7 +459,7 @@ export class Game {
     const done = await Promise.all(
       [...byId.values()].map((m) =>
         this.library.loadGenerated(m, m.url ?? '').catch((e) => {
-          console.warn(`[assets] the model Blender built for an earlier session, "${m.id}", is no longer available`, e);
+          console.warn(`[assets] previously built model "${m.id}" is no longer available`, e);
           return null;
         }),
       ),
@@ -398,26 +467,6 @@ export class Game {
     const n = done.filter(Boolean).length;
     console.info(`[assets] ${n}/${byId.size} models built for earlier regions restored from the save`);
     return n;
-  }
-
-  /** True while nothing that could change a chunk's ground has been generated near it since the export. */
-  private isBirthChunk(cx: number, cz: number): boolean {
-    const pad = CHUNK * 0.5 + TILE * 0.66;
-    const x0 = cx * CHUNK - pad;
-    const x1 = cx * CHUNK + pad;
-    const z0 = cz * CHUNK - pad;
-    const z1 = cz * CHUNK + pad;
-    for (let tz = Math.round(z0 / TILE); tz <= Math.round(z1 / TILE); tz++) {
-      for (let tx = Math.round(x0 / TILE); tx <= Math.round(x1 / TILE); tx++) {
-        const t = this.field.get(tx, tz);
-        if (!t) continue; // still open sea, exactly as when the island was exported
-        // a birth tile counts only while nothing has steered or reshaped it
-        const s = t.spec;
-        if (s.source !== 'preset') return false;
-        if (s.biome !== undefined || s.peak !== undefined || s.rough !== undefined || s.land !== undefined || s.props || s.extra || s.feature || s.bridge) return false;
-      }
-    }
-    return true;
   }
 
   // --------------------------------------------------------------------------- world build
@@ -452,7 +501,7 @@ export class Game {
    * stage hands a frame back, so the mist keeps drifting and the loading text
    * follows the work; without it the stages run straight through.
    */
-  private async buildWorld(onBoot?: (text: string) => void, loaded = 0, restored = 0): Promise<void> {
+  private async buildWorld(onBoot?: (progress: number, text: string) => void, loaded = 0, restored = 0): Promise<void> {
     const staged = !!onBoot;
     const beat = staged ? () => Game.beat() : () => Promise.resolve();
     const say = onBoot ?? (() => {});
@@ -467,48 +516,45 @@ export class Game {
     this.propRenderer.sync(this.props);
     this.addPart(this.propRenderer.group);
 
-    // the character: spawn on dry, level ground near the middle of the forest tile
+    // spawn on dry, level meadow ground
     const spawn = this.findSpawn();
     this.spawn = spawn;
-    // every tile must be enterable on foot from the spawn: islands and lagoon
-    // tiles get a sand causeway to the nearest ground the player can already reach
     connectTiles(this.field, spawn.x, spawn.z);
 
-    // terrain: browser-built everywhere, then the Blender export replaces the
-    // chunks it is still valid for
-    say(`已载入 ${loaded} 个 Blender 模型${restored ? `，找回 ${restored} 个新造的模型` : ''}，正在铺开地形…`);
+    // terrain chunks built smoothly in stages (including coastal seabed for diving)
+    say(0.38, `已载入 ${loaded} 个生态模型${restored ? `（含 ${restored} 个定制建筑）` : ''}，正在雕塑山峰、火山与海岸…`);
     await beat();
-    const r = chunkRange(this.field.list(), 1);
+    if (this.disposed) return;
+    const r = chunkRange(this.field.list(), 3);
+    const totalRows = Math.max(1, r.z1 - r.z0 + 1);
     for (let j = r.z0; j <= r.z1; j++) {
+      if (this.disposed) return;
       for (let i = r.x0; i <= r.x1; i++) {
         if (this.chunks.has(i, j) || isDeepSea(this.field, i, j)) continue;
         this.chunks.buildChunk(i, j);
       }
-      if (staged && j % 2 === 0) await beat();
-    }
-    if (this.world.seed === BIRTH_SEED) {
-      for (const [k, g] of this.birthGeos) {
-        const [cx, cz] = k.split(',').map(Number);
-        if (!this.chunks.has(cx, cz) || !this.isBirthChunk(cx, cz)) continue;
-        this.chunks.useImported(cx, cz, g);
-        const h = this.birthHeights.get(chunkKey(cx, cz));
-        if (h) this.field.setHeights(cx, cz, h);
+      if (staged && (j - r.z0) % 2 === 0) {
+        const frac = (j - r.z0 + 1) / totalRows;
+        say(0.38 + frac * 0.26, '正在铺展雪山、草甸、沙漠与珊瑚海床…');
+        await beat();
       }
     }
+    if (this.disposed) return;
 
+    say(0.66, '正在注入流动海水与岸边浮雾…');
     this.rebuildShore();
     this.rebuildMist(true);
     this.ensureWater();
     await beat();
+    if (this.disposed) return;
 
     if (this.player) this.scene.remove(this.player.group);
     this.player = new Player(this.field, spawn);
-    this.player.boundaryRadius = 1e5; // the sea is the boundary; tiles are not walled
+    this.player.boundaryRadius = 1e5;
     this.scene.add(this.player.group);
     this.cam = new ThirdPersonCamera(this.field, this.camera);
     this.applyCameraSettings();
     if (opening) {
-      // no jump at the hand-over: the gameplay eye starts exactly where the opening eye was
       this.placeOpeningEye(this.player.pos);
       this.cam.begin(this.cam.yaw, Game.OPEN_PITCH, Game.OPEN_DISTANCE);
     }
@@ -517,18 +563,31 @@ export class Game {
     else if (this.camPreset === 'low') this.cam.frame(Math.PI, 0.06, 5.2);
     else if (this.camPreset === 'high') this.cam.frame(Math.PI * 0.94, 0.72, 11.5);
 
-    say('地形铺好了，正在种下树木与花草…');
+    say(0.72, '正在种下森林、野花、珊瑚礁与海底海草…');
     await beat();
-    await this.scatterAll(beat);
+    await this.scatterAll(beat, (frac) => {
+      say(0.72 + frac * 0.24, '正在点亮林间微光与深海珊瑚群…');
+    });
     this.refreshLava();
     this.propRenderer.update(this.player.pos.x, this.player.pos.z, true);
+    this.updateDayNight(0);
 
-    // the first map is painted a few rows per frame while the mist parts (see update())
+    // Bake the world map in yielded slices during loading so the circular minimap
+    // shows rich multi-biome terrain immediately when the marshmallow clouds part
     this.minimapSpan = WORLD_SPAN;
-    this.minimap = staged ? null : renderMinimapCanvas(this.field, 1024, this.minimapSpan);
-    if (staged) this.mapBake = mapPainter(this.field, 1024, this.minimapSpan, 0, 0, true);
+    this.minimap = null;
+    this.mapBake = mapPainter(this.field, 512, this.minimapSpan, 0, 0, true);
+    say(0.95, '正在绘制海图与流动云雾…');
+    while (this.mapBake && !this.disposed) {
+      if (this.mapBake.step(128)) {
+        this.minimap = this.mapBake.finish();
+        this.mapBake = null;
+        break;
+      }
+      await beat();
+    }
+    if (this.disposed) return;
     this.initExploredMask();
-    // (no map yet while it is being painted: the HUD is told when the last row lands)
     if (this.minimap) this.cbs.onMinimapReady?.(this.minimap);
     this.cbs.onRegionCount?.(this.regionCount);
     this.currentRegion = this.field.regionName(this.player.pos.x, this.player.pos.z);
@@ -562,9 +621,9 @@ export class Game {
       (old.material as THREE.Material | undefined)?.dispose();
     }
     const b = tileBounds(this.field.list(), 6);
+    // Keep coastLoops for shoreline mist placement; terrain chunks now slope
+    // continuously down to the underwater seabed with no separate vertical cliff skirt.
     this.coastLoops = traceCoastLoops(this.field, b, 1);
-    const cliff = buildCliff(this.coastLoops, this.world.seed);
-    if (cliff) this.cliffGroup.add(cliff);
   }
 
   /**
@@ -604,13 +663,29 @@ export class Game {
   }
 
   private plantTile(tile: TileState, avoid: Avoid[]): PropInstance[] {
-    const { placed, missing } = scatterTile(this.field, tile, this.library, this.props, this.world.seed * 7919 + tile.key * 31 + 17, avoid);
+    const { placed, missing } = scatterTile(
+      this.field,
+      tile,
+      this.library,
+      this.props,
+      this.world.seed * 7919 + tile.key * 31 + 17,
+      avoid,
+      (x, z) => this.chunks.surfaceHeight(x, z),
+    );
     for (const m of missing) this.missingModels.add(m);
     this.props.add(tile.key, placed);
     return placed;
   }
 
-  private async scatterAll(beat: () => Promise<void> = () => Promise.resolve()) {
+  private refreshUnderwaterEcosystem() {
+    const sampleH = (x: number, z: number) => this.chunks.surfaceHeight(x, z);
+    this.props.removeTile(UNDERWATER_TILE_KEY);
+    const reefProps = scatterUnderwater(this.field, this.library, this.props, this.world.seed, sampleH);
+    this.props.add(UNDERWATER_TILE_KEY, reefProps);
+    this.underwaterWorld.rebuild(this.field, this.world.seed, sampleH);
+  }
+
+  private async scatterAll(beat: () => Promise<void> = () => Promise.resolve(), onProgress?: (frac: number) => void) {
     this.props.clear();
     // keep the spawn clearing and the opening camera line free of trunks and
     // boulders; grass and flowers may still grow right up to the slime
@@ -621,9 +696,16 @@ export class Game {
     ];
     const tiles = this.field.list();
     for (let i = 0; i < tiles.length; i++) {
+      if (this.disposed) return;
       this.plantTile(tiles[i], avoid);
-      if (i % 2 === 1) await beat();
+      if (i % 2 === 1) {
+        onProgress?.((i + 1) / Math.max(1, tiles.length));
+        await beat();
+      }
     }
+    if (this.disposed) return;
+    // Populate coastal shelves, submerged coral gardens, kelp forests, fish schools, jellyfish, and manta rays
+    this.refreshUnderwaterEcosystem();
     this.propRenderer.sync(this.props);
     this.refreshBlockers();
     if (this.missingModels.size) console.warn('[props] recipes reference models missing from the library:', [...this.missingModels]);
@@ -663,15 +745,13 @@ export class Game {
   // --------------------------------------------------------------------------- lights & sky
 
   private buildLights() {
-    // Bright midday key with cool sky fill — high-key, with crisp short contact
-    // shadows rather than a moody teal wash.
     const sun = new THREE.DirectionalLight(0xfff6e0, 2.15);
     sun.position.set(SUN_DIR.x * 60, SUN_DIR.y * 70, SUN_DIR.z * 60);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.camera.near = 1;
-    sun.shadow.camera.far = 200;
-    const s = 42;
+    sun.shadow.camera.far = 210;
+    const s = 44;
     sun.shadow.camera.left = -s;
     sun.shadow.camera.right = s;
     sun.shadow.camera.top = s;
@@ -682,14 +762,91 @@ export class Game {
     this.scene.add(sun);
     this.scene.add(sun.target);
 
-    this.scene.add(new THREE.HemisphereLight(0xcfeaff, 0x6f8a5c, 0.85));
-    const fill = new THREE.DirectionalLight(0xb8dcf5, 0.38);
-    fill.position.set(-30, 22, -40);
-    this.scene.add(fill);
-    const rim = new THREE.DirectionalLight(0xfff0cf, 0.42);
-    rim.position.set(24, 30, -55);
-    this.scene.add(rim);
+    this.hemi = new THREE.HemisphereLight(0xcfeaff, 0x6f8a5c, 0.85);
+    this.scene.add(this.hemi);
+    this.fillLight = new THREE.DirectionalLight(0xb8dcf5, 0.38);
+    this.fillLight.position.set(-30, 22, -40);
+    this.scene.add(this.fillLight);
+    this.rimLight = new THREE.DirectionalLight(0xfff0cf, 0.42);
+    this.rimLight.position.set(24, 30, -55);
+    this.scene.add(this.rimLight);
     this.scene.add(this.swimFx.group);
+    this.scene.add(this.underwaterWorld.group);
+  }
+
+  /** Updates the full 24h day-night sky, sun/moon shadow lights, water reflections, and slime shadow projection. */
+  private updateDayNight(dt: number) {
+    if (!this.dayPaused && dt > 0) {
+      this.dayTime = (this.dayTime + dt / this.dayDuration) % 1;
+    }
+    const state = sampleDayNight(this.dayTime);
+    this.liveSunDir.set(state.lightDir[0], state.lightDir[1], state.lightDir[2]).normalize();
+
+    this.sun.color.setHex(state.sunColor);
+    this.sun.intensity = state.sunIntensity;
+    this.hemi.color.setHex(state.hemiSky);
+    this.hemi.groundColor.setHex(state.hemiGround);
+    this.hemi.intensity = state.hemiIntensity;
+    this.fillLight.color.setHex(state.fillColor);
+    this.fillLight.intensity = state.fillIntensity;
+    this.rimLight.color.setHex(state.rimColor);
+    this.rimLight.intensity = state.rimIntensity;
+    this.liveFogColor.setHex(state.fogColor);
+    // Modulate underwater ocean fog color smoothly between rich sunlit turquoise and deep bioluminescent indigo (proper sRGB->linear)
+    this.underwaterFogColor.copy(UNDERWATER_FOG_DAY).lerp(UNDERWATER_FOG_NIGHT, state.nightFactor);
+
+    if (this.daySky && this.player) {
+      this.daySky.update(state, this.player.pos, this.clock.elapsedTime, this.host, this.underwater);
+    }
+    if (this.water) {
+      this.water.setAtmosphere({
+        sunDir: state.lightDir,
+        sunColor: state.sunColor,
+        skyTop: state.skyTopHex,
+        skyHorizon: state.skyHorizonHex,
+        deep: state.waterDeep,
+        mid: state.waterMid,
+        shallow: state.waterShallow,
+        nightFactor: state.nightFactor,
+      });
+    }
+    if (this.player) {
+      this.player.setShadowLight(this.liveSunDir.x, this.liveSunDir.y, this.liveSunDir.z, state.shadowStrength);
+    }
+  }
+
+  /** Jump to any normalized time of day (0..1: 0=midnight, 0.25=dawn, 0.5=noon, 0.75=sunset). */
+  setDayTime(t: number) {
+    this.dayTime = ((t % 1) + 1) % 1;
+    this.updateDayNight(0);
+    this.followSun();
+    this.emitHudTick();
+  }
+
+  toggleDayPause(): boolean {
+    this.dayPaused = !this.dayPaused;
+    this.emitHudTick();
+    return this.dayPaused;
+  }
+
+  private emitHudTick() {
+    if (!this.player || !this.cam) return;
+    const dn = sampleDayNight(this.dayTime);
+    this.cbs.onTick?.({
+      x: this.player.pos.x,
+      z: this.player.pos.z,
+      yaw: this.player.yaw,
+      cameraYaw: this.cam.yaw,
+      speed: this.player.speed,
+      state: this.player.state,
+      stamina: this.player.stamina,
+      inWater: this.player.inWater,
+      underwater: this.underwater,
+      dayTime: this.dayTime,
+      dayClock: formatClock(this.dayTime),
+      dayPhase: dn.phaseLabel,
+      dayPaused: this.dayPaused,
+    });
   }
 
   /** The sea is made once and follows the field from then on: a new world means new depths. */
@@ -705,26 +862,29 @@ export class Game {
   }
 
   /**
-   * Air or water. Under the surface the world is seen through water: a teal haze
-   * that closes in within a few steps, easing in and out as the eye crosses y = 0
-   * (on land the ground keeps the eye above that).
+   * Air or water. Under the surface the world is seen through water: a luminous
+   * teal underwater haze that closes in smoothly as the eye crosses y = 0.
    */
   private updateWaterFog(dt: number) {
+    const prev = this.underwater;
     const under = this.camera.position.y < 0;
     this.underwater = under;
-    const k = 1 - Math.exp(-dt * (under ? 10 : 4));
-    // while the opening mist is up it owns the fog (updateOpeningMist writes it directly)
+    const k = prev !== under && under ? 0.65 : 1 - Math.exp(-dt * (under ? 14 : 5));
     const v = this.veil * this.veil * (3 - 2 * this.veil);
-    const near = lerp(under ? 0.3 : 24, 6, v);
-    const far = lerp(under ? 34 : this.settings.fogDistance, 46, v);
+    const near = lerp(under ? 2.4 : 46, 6, v);
+    const far = lerp(under ? 46 : Math.max(135, this.settings.fogDistance * 1.9), 46, v);
     this.fog.near += (near - this.fog.near) * k;
     this.fog.far += (far - this.fog.far) * k;
-    this.fog.color.lerp(under ? UNDERWATER_TINT : CLEAR_TINT, k);
+    this.fog.color.lerp(under ? this.underwaterFogColor : this.liveFogColor, k);
+    if (prev !== under && this.daySky && this.player) {
+      this.daySky.update(sampleDayNight(this.dayTime), this.player.pos, this.clock.elapsedTime, this.host, under);
+    }
   }
 
   private buildEnvironment() {
     this.worldRoot.add(buildSky());
-    this.worldRoot.add(buildFarIslets(this.world.seed));
+    this.daySky = new DayNightSky();
+    this.scene.add(this.daySky.group);
 
     // the opening clouds: banks of mist drifting over the island while it is made
     for (const [x, z, seed] of [
@@ -790,7 +950,7 @@ export class Game {
     g.add(ticks);
     const fill = new THREE.Mesh(
       new THREE.PlaneGeometry(TILE - 0.4, TILE - 0.4).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.06, depthWrite: false, fog: false }),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.02, depthWrite: false, fog: false }),
     );
     fill.renderOrder = 29;
     g.add(fill);
@@ -801,7 +961,7 @@ export class Game {
 
   /** Shows the outline of tile (x, z), or hides it. `hot` = a generation is running on it. */
   private frameTile(tile: { x: number; z: number } | null, hot = false) {
-    if (!tile) {
+    if (!tile || (this.underwater && !hot)) {
       this.tileFrame.visible = false;
       this.tileFrameOn = false;
       return;
@@ -816,10 +976,13 @@ export class Game {
 
   /** Called every frame by the React shell (dt already fps-capped). */
   update(dtRaw: number) {
-    if (this.disposed || !this.player) return;
+    if (this.disposed || this.resetting || !this.player || this.pausedRender) return;
     const dt = Math.min(0.05, dtRaw);
     const intent = this.input.poll();
     const t = this.clock.elapsedTime;
+
+    // Advance the live day-night cycle (sun, moon, stars, clouds, water reflections, slime shadow)
+    this.updateDayNight(this.frozen ? 0 : dt);
 
     // the frontier mist drifts
     if (this.mistGroup) {
@@ -842,8 +1005,7 @@ export class Game {
     }
     if (this.forming) updateFormingMist(this.forming, t, this.camera.position);
 
-    // new terrain condenses out of the mist: it starts as flat mist-white and
-    // its own colour develops over ~2 s
+    // new terrain condenses out of the mist
     for (let i = this.reveals.length - 1; i >= 0; i--) {
       const r = this.reveals[i];
       r.t += dt;
@@ -860,16 +1022,14 @@ export class Game {
       mat.emissiveIntensity = 1.45 + Math.sin(t * 1.9) * 0.3 + Math.sin(t * 4.7) * 0.08;
     }
 
-    // the world was made under mist: from the first gameplay frame on it parts, and
-    // the eye settles down from the opening shot onto the slime
     if (!this.veilOpening && this.cam) this.veilOpening = true;
     this.updateOpeningMist(dt);
-    if (this.mapBake && this.mapBake.step(40)) {
+    if (this.mapBake && this.mapBake.step(this.isSoftwareGl ? 192 : 96)) {
       this.minimap = this.mapBake.finish();
       this.mapBake = null;
       this.cbs.onMinimapReady?.(this.minimap);
     }
-    // nothing moves the slime while the mist is still parting
+
     const held = this.frozen || this.veil > 0.001;
     if (!held) {
       this.cam.handleLook(intent.lookX, intent.lookY);
@@ -880,19 +1040,28 @@ export class Game {
     }
     this.cam.ease = lerp(1, 0.2, this.veil * this.veil);
 
-    // sprint feedback: widen the lens / pull back, so speed is visible. This
-    // must be set BEFORE cam.update, or the camera always lags one frame.
     this.cam.sprintAmount = this.player.sprintAmount;
     this.cam.update(dt, this.player.pos);
     this.followSun();
     this.resolveCameraOcclusion(dt);
     if (this.water) this.water.update(dt, this.player.pos.x, this.player.pos.z, this.camera, this.fog);
     this.updateWaterFog(dt);
+    const dnSample = sampleDayNight(this.dayTime);
+    const sunStrength = Math.max(0.15, 1 - dnSample.nightFactor * 0.82);
+    this.chunks.updateUnderwater(t, sunStrength, this.camera.position.y, this.player.pos.x, this.player.pos.z);
+    setPropUnderwaterState(t, this.camera.position.y, sunStrength, this.underwaterFogColor.getHex());
+    this.underwaterWorld.update(this.frozen ? 0 : dt, t, this.player.pos, this.camera.position, sunStrength);
     if (this.veil <= 0 && this.bootMist.length) {
       for (const g of this.bootMist) this.removePart(g);
       this.bootMist = [];
     }
-    // what the water does around the slime: the splash, its ripples, its bubbles
+    // water ripples, surface splash rings, and rising underwater dive bubbles
+    this.swimFx.update(
+      dt,
+      this.player.pos,
+      { splash: this.player.splash, inWater: this.player.inWater, held: this.player.swimHold, speed: this.player.speed },
+      t,
+    );
 
     // fog of war: reveal around the player (throttled)
     this.exploredTimer -= dt;
@@ -901,13 +1070,25 @@ export class Game {
       this.stampExplored(this.player.pos.x, this.player.pos.z, 17, this.exploredCtx, this.exploredCanvas!.width);
     }
 
+    if (!this.frozen) {
+      this.propRenderer.animateFauna(
+        dt,
+        this.field,
+        this.player.pos.x,
+        this.player.pos.z,
+        this.dayTime,
+        this.camera.quaternion,
+        this.props,
+        (x, z) => this.chunks.surfaceHeight(x, z),
+      );
+    }
     this.propRenderer.update(this.player.pos.x, this.player.pos.z);
     this.updatePropFade(dt);
     this.updateFrontier(t);
     this.updateStaminaHud();
     this.updateGenHud();
 
-    // region name + HUD tick (10 Hz — the 3D loop stays uncoupled)
+    // region name + HUD tick (10 Hz)
     this.regionCooldown -= dt;
     this.tickAccum += dt;
     if (this.regionCooldown <= 0) {
@@ -920,6 +1101,7 @@ export class Game {
     }
     if (this.tickAccum >= 0.1) {
       this.tickAccum = 0;
+      const dn = sampleDayNight(this.dayTime);
       this.cbs.onTick?.({
         x: this.player.pos.x,
         z: this.player.pos.z,
@@ -930,6 +1112,10 @@ export class Game {
         stamina: this.player.stamina,
         inWater: this.player.inWater,
         underwater: this.underwater,
+        dayTime: this.dayTime,
+        dayClock: formatClock(this.dayTime),
+        dayPhase: dn.phaseLabel,
+        dayPaused: this.dayPaused,
       });
     }
 
@@ -996,9 +1182,11 @@ export class Game {
   }
 
   /**
-   * Decides which ungenerated tile E would open: among the frontier borders
-   * within REACH of the player, the one closest to the camera's line of sight,
-   * as long as it lies inside a fixed cone in front of the camera.
+   * Decides where pressing E can create a new region:
+   * 1. Any frontier tile border within REACH in front of the camera, OR
+   * 2. ANY open water spot ahead of the player (whether standing on a shore looking out
+   *    at the sea, or swimming anywhere out in open water — creation is never restricted
+   *    to the map edge!).
    */
   private updateFrontier(t: number) {
     const px = this.player.pos.x;
@@ -1007,7 +1195,6 @@ export class Game {
     const fz = -Math.cos(this.cam.yaw);
 
     if (this.gen.active) {
-      // locked on the tile being generated, wherever the player looks
       this.mistPrompt.visible = false;
       this.mistPrompt.inRange = false;
       if (this.tileFrameOn) this.pulseFrame(0.75 + Math.sin(t * 5) * 0.25);
@@ -1018,7 +1205,6 @@ export class Game {
     const half = (this.settings.coneDeg * Math.PI) / 360;
     for (const f of this.field.frontier()) {
       for (const nb of f.touches) {
-        // the shared border is a 40 BU line; take the point on it nearest the player
         const alongX = f.z !== nb.z;
         const ux = alongX ? 1 : 0;
         const uz = alongX ? 0 : 1;
@@ -1032,6 +1218,36 @@ export class Game {
         const ang = dist > 0.5 ? Math.abs(Math.atan2(fx * dz - fz * dx, fx * dx + fz * dz)) : 0;
         if (ang > half) continue;
         if (!best || ang + dist * 0.02 < best.ang + best.dist * 0.02) best = { tile: f, ax, az, dist, ang };
+      }
+    }
+
+    // Anywhere over open water: if swimming in water or looking across water, allow creating right there
+    if (!best) {
+      const probes = this.player.inWater ? [18, 26, 10] : [14, 22, 30];
+      for (const d of probes) {
+        const wx = px + fx * d;
+        const wz = pz + fz * d;
+        if (this.field.height(wx, wz) < -0.25) {
+          const [tx, tz] = tileOf(wx, wz);
+          const existing = this.field.get(tx, tz);
+          // Allow ungenerated sea tiles OR existing ocean/water tiles
+          if (!existing || existing.biome === 'ocean' || existing.land < 0.35) {
+            const touches: FrontierTile['touches'] = [];
+            for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+              if (this.field.get(tx + dx, tz + dz)) {
+                touches.push({ x: tx + dx, z: tz + dz, midX: (tx + dx * 0.5) * TILE, midZ: (tz + dz * 0.5) * TILE });
+              }
+            }
+            best = {
+              tile: { key: (tx + 512) * 4096 + (tz + 512), x: tx, z: tz, touches },
+              ax: wx,
+              az: wz,
+              dist: d,
+              ang: 0,
+            };
+            break;
+          }
+        }
       }
     }
 
@@ -1071,20 +1287,19 @@ export class Game {
   }
 
   /**
-   * The sun's shadow box is only 116 BU wide, which the spawn island fills: a region
-   * two tiles out would fall outside it and lose its shadows (and a box that ends
-   * mid-island cuts a hard straight edge across the ground). So the box walks with
-   * the player, in whole-BU steps so the texels do not crawl while walking.
+   * The shadow box follows the player in whole-BU steps and tracks the live
+   * day-night sun/moon direction so shadows rotate smoothly across the day.
    */
   private followSun() {
-    if (!this.sun) return;
+    if (!this.sun || !this.player) return;
     const x = Math.round(this.player.pos.x);
     const z = Math.round(this.player.pos.z);
-    if (x === this.sunAt.x && z === this.sunAt.z) return;
-    this.sunAt = { x, z };
+    const dirHash = `${this.liveSunDir.x.toFixed(2)},${this.liveSunDir.y.toFixed(2)},${this.liveSunDir.z.toFixed(2)}`;
+    if (x === this.sunAt.x && z === this.sunAt.z && dirHash === this.sunAt.dirHash) return;
+    this.sunAt = { x, z, dirHash };
     const t = this.sun.target;
     t.position.set(x, 0, z);
-    this.sun.position.set(x + SUN_DIR.x * 60, SUN_DIR.y * 70, z + SUN_DIR.z * 60);
+    this.sun.position.set(x + this.liveSunDir.x * 78, this.liveSunDir.y * 78, z + this.liveSunDir.z * 78);
     t.updateMatrixWorld();
     this.sun.updateMatrixWorld();
   }
@@ -1164,8 +1379,15 @@ export class Game {
     else this.cam.releasePush();
   }
 
+  private pausedRender = false;
+
   setFrozen(v: boolean) {
     this.frozen = v;
+  }
+
+  /** Suspends 3D WebGL rendering completely while an opaque full-screen overlay (e.g. WorldMap) owns the screen. */
+  setPausedRender(v: boolean) {
+    this.pausedRender = v;
   }
 
   // --------------------------------------------------------------------------- settings
@@ -1187,9 +1409,9 @@ export class Game {
     const prevDistance = this.settings.cameraDistance;
     this.settings = { ...this.settings, ...s };
     this.fpsCap = this.settings.fpsCap;
-    this.renderer.shadowMap.enabled = this.settings.shadows;
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.settings.shadows;
     // render precision = device pixel ratio cap; resolution = internal buffer scale
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, this.settings.renderPrecision));
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(devicePixelRatio, this.settings.renderPrecision));
     const w = this.host.clientWidth;
     const h = this.host.clientHeight;
     this.camera.aspect = w / h;
@@ -1213,33 +1435,34 @@ export class Game {
 
   /**
    * Throw the whole world away and build a brand new one from a fresh seed.
-   * Used by the settings "重置世界" action.
+   * Runs asynchronously in staged non-blocking slices so the browser NEVER freezes!
    */
-  resetWorld(seed: number = (Math.random() * 0x7fffffff) | 0): number {
+  async resetWorld(seed: number = (Math.random() * 0x7fffffff) | 0, onProgress?: (progress: number, text: string) => void): Promise<number> {
+    if (this.resetting) return this.world.seed;
+    this.resetting = true;
     try {
-      localStorage.removeItem(SAVE_KEY);
-    } catch {
-      /* storage unavailable */
+      this.cancelGenerate();
+      try {
+        localStorage.removeItem(SAVE_KEY);
+        localStorage.removeItem('mist.world.v1');
+      } catch {
+        /* storage unavailable */
+      }
+      this.world = worldWithSeed(seed);
+      onProgress?.(0.12, '正在重塑新世界的山海大陆…');
+      await Game.beat();
+      this.field = new IslandField(this.world, true);
+      this.exploredCanvas = null;
+      this.exploredCtx = null;
+      this.veil = 0;
+      this.veilOpening = true;
+      await this.buildWorld(onProgress ?? (() => {}), this.library.models.size, 0);
+      this.saveWorld();
+      onProgress?.(1, '新世界已准备就绪');
+      return this.world.seed;
+    } finally {
+      this.resetting = false;
     }
-    this.world = worldWithSeed(seed);
-    this.buildFarIsletsGroup();
-    this.field = new IslandField(this.world, true);
-    // the old world's map memory does not carry over into the new one
-    this.exploredCanvas = null;
-    this.exploredCtx = null;
-    // the stages run without a pause between them, so the new world is whole by the next frame
-    void this.buildWorld();
-    return this.world.seed;
-  }
-
-  /** The far floating islets are the one piece of scenery that depends on the seed. */
-  private buildFarIsletsGroup() {
-    const old = this.worldRoot.getObjectByName('Far_Islets');
-    if (old) {
-      this.worldRoot.remove(old);
-      disposeTree(old);
-    }
-    this.worldRoot.add(buildFarIslets(this.world.seed));
   }
 
   /** The field is created by init(); resetWorld() replaces it. */
@@ -1369,21 +1592,34 @@ export class Game {
   }
 
   /**
-   * Opens the targeted tile: ask the server (AI, or the local recipe when no AI
-   * is configured) for a region card, load anything Blender built for it, then
-   * raise the land, move the mist and plant the flora. Resolves false when the
-   * player cancelled or it failed (gen.error holds the reason).
+   * Opens the targeted frontier/open-water tile, or a specific `(tx, tz)` tile chosen
+   * anywhere over water on the World Map (`M`).
    */
+  async generateAt(tx: number, tz: number, wish: string): Promise<boolean> {
+    if (this.gen.active) return false;
+    const touches: FrontierTile['touches'] = [];
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      if (this.field.get(tx + dx, tz + dz)) {
+        touches.push({ x: tx + dx, z: tz + dz, midX: (tx + dx * 0.5) * TILE, midZ: (tz + dz * 0.5) * TILE });
+      }
+    }
+    const target: FrontierTile = { key: (tx + 512) * 4096 + (tz + 512), x: tx, z: tz, touches };
+    return this.runGenerate(target, tx * TILE, tz * TILE, wish);
+  }
+
   async generate(wish: string): Promise<boolean> {
     const target = this.frontier.target;
     if (this.gen.active || !target) return false;
+    return this.runGenerate(target, this.frontier.ax, this.frontier.az, wish);
+  }
+
+  private async runGenerate(target: FrontierTile, anchorX: number, anchorZ: number, wish: string): Promise<boolean> {
     this.genCancel = false;
-    this.genAnchor = { x: this.frontier.ax, z: this.frontier.az };
+    this.genAnchor = { x: anchorX, z: anchorZ };
     const tile = { x: target.x, z: target.z };
     this.gen = { active: true, stage: 'request', detail: '正在把愿望交给迷雾…', progress: 0.03, tile, cancelled: false, error: null, lastResult: null };
     this.cbs.onGenerate?.({ ...this.gen });
     this.frameTile(tile, true);
-    // the swirl sits over the tile being opened, not on the spot the player stands at
     this.forming = buildFormingMist(target.x * TILE, target.z * TILE);
     this.addPart(this.forming);
 
@@ -1403,37 +1639,60 @@ export class Game {
         if (!this.genCancel) this.setGen(j.stage, j.detail, j.progress);
         await sleep(420);
       }
-      // the card's props are what it adds to the climate's own vegetation, not a list that replaces it
+      // When AI authored a complete prop list (>= 3 items), use it authoritatively so
+      // unrelated climate defaults never drown out the user's prompt; sparse lists augment climate.
       const { props, ...rest } = result.spec;
-      const spec: TileSpec = { ...rest, extra: props && props.length ? props : undefined };
+      const spec: TileSpec =
+        props && props.length >= 3
+          ? { ...rest, props }
+          : { ...rest, extra: props && props.length ? props : undefined };
       // kept with the tile, so the save can fetch them again after a reload
       spec.built = result.models;
-      this.setGen('models', result.summary.blenderUsed ? `载入 Blender 新建的 ${result.models.length} 个模型…` : '新区域的资源已就绪', 0.9);
+      this.setGen('models', result.summary.blenderUsed ? `载入内置 3D CLI 新建的 ${result.models.length} 个模型…` : '新区域的资源已就绪', 0.9);
       for (const m of result.models) await this.library.loadGenerated(m, m.url);
-      this.setGen('terrain', '新的地面正从雾里升起…', 0.95);
+      this.setGen('terrain', '新的地面正从雾里升起…', 0.94);
       await sleep(60);
       this.applyTile(spec);
-      // The country the card describes may be larger than one tile: the same card
-      // is laid on the tiles around it, nearest first, so a ridge or a ring of reef
-      // is not cut off by the tile the player happened to aim at.
-      const extent = Math.max(1, Math.min(3, Math.round(spec.extent ?? 1)));
-      if (extent > 1 && this.spreadTile(spec, extent)) {
-        this.setGen('terrain', `这片地比一格大，正在把它接成 ${extent} 格…`, 0.97);
-        await sleep(260);
-        const tile = this.field.get(spec.x, spec.z);
-        if (tile) {
+      // Auto-analyzed region scale (1–4 tiles): expand into neighboring open-water tiles
+      // and populate EVERY expanded tile with cohesive terrain, water, and flora!
+      const extent = Math.max(1, Math.min(4, Math.round(spec.extent ?? 1)));
+      if (extent > 1) {
+        const addedTiles = this.spreadTile(spec, extent);
+        if (addedTiles.length > 0) {
+          const sizeNote = spec.extentWhy ? `（${spec.extentWhy}）` : '';
+          this.setGen('terrain', `自动规划为 ${addedTiles.length + 1} 格区域${sizeNote}，正在铺展完整地貌与生态…`, 0.97);
+          await sleep(180);
           this.refreshAfterTiles();
-          const extra = this.plantTile(tile, [{ x: this.player.pos.x, z: this.player.pos.z, r: 9 }]);
-          for (const p of extra) {
-            p.hold = 0.4 + Math.hypot(p.x - this.genAnchor.x, p.z - this.genAnchor.z) * 0.04;
-            p.fade = 0;
+          const avoid = [{ x: this.player.pos.x, z: this.player.pos.z, r: 9 }];
+          const allNewProps: PropInstance[] = [];
+          const centerTile = this.field.get(spec.x, spec.z);
+          if (centerTile) allNewProps.push(...this.plantTile(centerTile, avoid));
+          for (const st of addedTiles) {
+            const live = this.field.get(st.x, st.z);
+            if (live) allNewProps.push(...this.plantTile(live, avoid));
           }
+          const farGen = Math.hypot(spec.x * TILE - this.player.pos.x, spec.z * TILE - this.player.pos.z) > 65;
+          for (const p of allNewProps) {
+            p.hold = farGen ? 0 : 0.12 + Math.hypot(p.x - this.genAnchor.x, p.z - this.genAnchor.z) * 0.012;
+            p.fade = farGen ? 1 : 0;
+          }
+          this.refreshUnderwaterEcosystem();
           this.propRenderer.sync(this.props);
           this.refreshBlockers();
           this.propRenderer.update(this.player.pos.x, this.player.pos.z, true);
         }
       }
-      this.setGen('reveal', `「${result.summary.name ?? spec.name ?? ''}」浮现了`, 1);
+      // Finish painting the updated map canvas asynchronously in quick slices so WorldMap & Minimap immediately show the new region
+      while (this.mapBake && !this.disposed) {
+        if (this.mapBake.step(160)) {
+          this.minimap = this.mapBake.finish();
+          this.mapBake = null;
+          break;
+        }
+        await Game.beat();
+      }
+      this.fogStamp++;
+      this.setGen('reveal', `「${result.summary.name ?? spec.name ?? ''}」浮现了（${extent} 格区域）`, 1);
       this.gen.lastResult = {
         name: result.summary.name ?? spec.name ?? '',
         sourceLabel: result.summary.sourceLabel,
@@ -1468,48 +1727,59 @@ export class Game {
    * whole country and is already on its first tile. Tiles the card would have to
    * push the sea into are skipped: a ridge stops at the coast.
    */
-  private spreadTile(spec: TileSpec, extent: number): number {
-    const dirs = [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-      [1, 1],
-      [1, -1],
-      [-1, 1],
-      [-1, -1],
-      [2, 0],
-      [-2, 0],
-      [0, 2],
-      [0, -2],
-    ];
-    let made = 0;
+  private spreadTile(spec: TileSpec, extent: number): TileState[] {
+    // Prefer compact 2x2 or L-shaped cohesive clusters rather than thin 1-tile snakes
+    const dirs =
+      extent >= 4
+        ? [
+            [1, 0],
+            [0, 1],
+            [1, 1],
+            [-1, 0],
+            [0, -1],
+            [-1, 1],
+            [1, -1],
+            [-1, -1],
+          ]
+        : [
+            [1, 0],
+            [0, 1],
+            [-1, 0],
+            [0, -1],
+            [1, 1],
+            [1, -1],
+            [-1, 1],
+            [-1, -1],
+          ];
+    const added: TileState[] = [];
     const want = extent - 1;
+    const nonLandmarkProps = spec.props?.filter((r) => !r.landmark);
+    const nonLandmarkExtra = spec.extra?.filter((r) => !r.landmark);
     for (const [dx, dz] of dirs) {
-      if (made >= want) break;
+      if (added.length >= want) break;
       const x = spec.x + dx;
       const z = spec.z + dz;
       if (this.field.get(x, z)) continue;
-      // the card's climate, but no second name and no second landmark
+      // Same biome, relief, and lush non-landmark flora; keep landmark & central lake basin on core tile
       const copy: TileSpec = {
         ...spec,
         x,
         z,
         name: undefined,
-        feature: undefined,
+        feature: spec.feature === 'lake' ? undefined : spec.feature === 'peak' ? 'peak' : undefined,
+        waterStyle: undefined,
         source: spec.source,
-        props: undefined,
-        extra: spec.extra?.filter((r) => !r.landmark),
+        props: nonLandmarkProps && nonLandmarkProps.length ? nonLandmarkProps : undefined,
+        extra: nonLandmarkExtra && nonLandmarkExtra.length ? nonLandmarkExtra : undefined,
       };
-      this.field.addTile(copy, false);
-      made++;
+      added.push(this.field.addTile(copy, false));
       if (this.exploredCtx) revealTile(this.field, { x, z }, this.exploredCtx, this.exploredSpan, this.exploredCanvas!.width);
     }
-    if (made) {
+    if (added.length) {
       this.field.touch();
       this.fogStamp++;
     }
-    return made;
+    return added;
   }
 
   /**
@@ -1553,7 +1823,7 @@ export class Game {
   /** Rebuilds the ground, shore, mist, water and map after several tiles arrived at once. */
   private refreshAfterTiles() {
     connectTiles(this.field, this.spawn.x, this.spawn.z);
-    const r = chunkRange(this.field.list(), 1);
+    const r = chunkRange(this.field.list(), 3);
     const fresh = this.chunks.buildRange(this.field, r);
     const rebuilt: THREE.Mesh[] = [];
     for (let j = r.z0; j <= r.z1; j++) {
@@ -1573,11 +1843,9 @@ export class Game {
     this.water?.refresh(b.minX, b.minZ, b.maxX, b.maxZ);
     let extent = WORLD_SPAN / 2;
     for (const t of this.field.list()) extent = Math.max(extent, Math.hypot(t.x, t.z) * TILE + TILE * 0.9);
-    this.mapBake = null;
     this.minimapSpan = extent * 2;
-    this.minimap = renderMinimapCanvas(this.field, 1024, this.minimapSpan);
+    this.mapBake = mapPainter(this.field, 512, this.minimapSpan, 0, 0, true);
     this.initExploredMask();
-    this.cbs.onMinimapReady?.(this.minimap);
     this.cbs.onRegionCount?.(this.regionCount);
     this.saveWorld();
     // the extra tiles rise white out of the mist, the way the aimed one did
@@ -1589,9 +1857,9 @@ export class Game {
       if (!near) continue;
       const mat = terrainMaterial();
       mat.emissive = new THREE.Color(0xffffff);
-      mat.emissiveIntensity = 0.72;
+      mat.emissiveIntensity = 0.24;
       mesh.material = mat;
-      this.reveals.push({ mat, t: 0, dur: 2.1, mesh });
+      this.reveals.push({ mat, t: 0, dur: 0.9, mesh });
     }
   }
 
@@ -1628,10 +1896,12 @@ export class Game {
 
     // flora appears in a wave that runs from the shore the player stands on outward
     const placed = this.plantTile(tile, [{ x: this.player.pos.x, z: this.player.pos.z, r: 9 }]);
+    const farGen = Math.hypot(tile.x * TILE - this.player.pos.x, tile.z * TILE - this.player.pos.z) > 65;
     for (const p of placed) {
-      p.hold = 0.7 + Math.hypot(p.x - this.genAnchor.x, p.z - this.genAnchor.z) * 0.05 + (p.solid ? 0 : 0.25);
-      p.fade = 0;
+      p.hold = farGen ? 0 : 0.14 + Math.hypot(p.x - this.genAnchor.x, p.z - this.genAnchor.z) * 0.014 + (p.solid ? 0 : 0.08);
+      p.fade = farGen ? 1 : 0;
     }
+    this.refreshUnderwaterEcosystem();
     this.propRenderer.sync(this.props);
     this.refreshBlockers();
     this.propRenderer.update(this.player.pos.x, this.player.pos.z, true);
@@ -1646,22 +1916,20 @@ export class Game {
       if (!veil(mesh)) continue;
       const mat = terrainMaterial();
       mat.emissive = new THREE.Color(0xffffff);
-      mat.emissiveIntensity = 0.72;
+      mat.emissiveIntensity = 0.24;
       mesh.material = mat;
-      this.reveals.push({ mat, t: 0, dur: 2.1, mesh });
+      this.reveals.push({ mat, t: 0, dur: 0.9, mesh });
     }
 
-    // the map grows with the world; the fog of war is carried over
+    // the map grows with the world; bake progressively so creation finishes without hitching
     let extent = WORLD_SPAN / 2;
     for (const t of this.field.list()) extent = Math.max(extent, Math.hypot(t.x, t.z) * TILE + TILE * 0.9);
-    this.mapBake = null;
     this.minimapSpan = extent * 2;
-    this.minimap = renderMinimapCanvas(this.field, 1024, this.minimapSpan);
+    this.mapBake = mapPainter(this.field, 512, this.minimapSpan, 0, 0, true);
     this.initExploredMask();
     // the land rose out of the mist: the map sees it now, together with its shore
     if (this.exploredCtx) revealTile(this.field, tile, this.exploredCtx, this.exploredSpan, this.exploredCanvas!.width);
     this.fogStamp++;
-    this.cbs.onMinimapReady?.(this.minimap);
     this.cbs.onRegionCount?.(this.regionCount);
     this.saveWorld();
   }
@@ -1690,6 +1958,11 @@ export class Game {
   /** Fog mask for map widgets. The stored mask is a square and the map sheet is unbounded. */
   fogMask() {
     return { canvas: this.exploredCanvas, span: this.exploredSpan };
+  }
+
+  /** Live positions and states of active wildlife animals. */
+  faunaPositions() {
+    return this.propRenderer.faunaPositions();
   }
 
   /** Revealed share of the walkable land, 0–1. Sampled on a 96² grid; throttled by the caller. */
@@ -1730,7 +2003,7 @@ export class Game {
     const probe = this.boundsProbe;
     probe.width = n;
     probe.height = n;
-    const pctx = probe.getContext('2d')!;
+    const pctx = probe.getContext('2d', { willReadFrequently: true })!;
     pctx.clearRect(0, 0, n, n);
     pctx.drawImage(c, 0, 0, n, n);
     const data = pctx.getImageData(0, 0, n, n).data;
@@ -1887,11 +2160,19 @@ export class Game {
       state: this.player ? this.player.state : 'idle',
       chunks: this.chunks?.count ?? 0,
       props: this.props.all.length,
-      imported: this.birthGeos.size,
+      imported: 0,
     };
   }
 
   minimapCanvas() {
+    if (this.mapBake) {
+      while (this.mapBake) {
+        if (this.mapBake.step(512)) {
+          this.minimap = this.mapBake.finish();
+          this.mapBake = null;
+        }
+      }
+    }
     return this.minimap;
   }
 
@@ -1904,7 +2185,7 @@ export class Game {
 
   dispose() {
     this.disposed = true;
-    this.stopBootLoop();
+    this.underwaterWorld.dispose();
     this.library.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();

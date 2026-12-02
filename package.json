@@ -1,0 +1,19 @@
+{
+  "name": "mist-isles-workspace",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "app"
+  ],
+  "scripts": {
+    "dev": "node app/scripts/dev.mjs",
+    "build": "npm run build --workspace=mist-isles",
+    "start": "node server/index.mjs --static app/dist",
+    "lint": "npm run typecheck --workspace=mist-isles",
+    "typecheck": "npm run typecheck --workspace=mist-isles"
+  },
+  "dependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

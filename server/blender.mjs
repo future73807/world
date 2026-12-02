@@ -1,143 +1,98 @@
 /**
- * Blender as an offline asset generator for the game server: find the executable,
- * ask its version, run one build script in the background with a time limit.
- * Blender is never shown to the player and never keeps a window open.
+ * Self-contained built-in 3D model generator runner.
+ *
+ * Uses the repository's own Node 3D GLB synthesizer (`server/blender-builtin.mjs`)
+ * so AI-designed custom models work out of the box with zero external
+ * `blender.exe` installation or path hunting.
  */
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
 
-const VERSION_CACHE = new Map();
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BUILTIN_CLI = path.join(ROOT, 'server', 'blender-builtin.mjs');
+const BUILTIN_VERSION = 'Built-in 3D CLI v2.0';
 
-/** Common install locations on Windows, macOS and Linux. */
-function candidateExecutables() {
-  const out = [];
-  if (process.env.BLENDER_PATH) out.push(process.env.BLENDER_PATH);
-  const roots = [
-    'C:/Program Files/Blender Foundation',
-    'D:/Program Files/Blender Foundation',
-    'E:/Program Files/Blender Foundation',
-    'C:/Program Files',
-    path.join(process.env.LOCALAPPDATA || '', 'Programs'),
-    '/Applications',
-    '/usr/bin',
-    '/usr/local/bin',
-    '/snap/bin',
-  ];
-  for (const root of roots) {
-    if (!root || !fs.existsSync(root)) continue;
-    if (/blender(\.exe)?$/i.test(root)) {
-      out.push(root);
-      continue;
-    }
-    let entries = [];
-    try {
-      entries = fs.readdirSync(root);
-    } catch {
-      continue;
-    }
-    for (const e of entries) {
-      if (!/^blender/i.test(e)) continue;
-      const full = path.join(root, e);
-      if (fs.statSync(full).isDirectory()) {
-        for (const exe of ['blender.exe', 'blender', 'Contents/MacOS/Blender']) {
-          const p = path.join(full, exe);
-          if (fs.existsSync(p)) out.push(p);
-        }
-      } else if (/^blender(\.exe)?$/i.test(e)) out.push(full);
-    }
-  }
-  // newest version first ("Blender 4.3" before "Blender 3.6")
-  return [...new Set(out)].sort((a, b) => (b.match(/(\d+)\.(\d+)/) || [0, 0]).join('.').localeCompare((a.match(/(\d+)\.(\d+)/) || [0, 0]).join('.'), undefined, { numeric: true }));
+/** Always available: self-contained inside this project. */
+export function status() {
+  return {
+    path: 'built-in',
+    available: fs.existsSync(BUILTIN_CLI),
+    version: BUILTIN_VERSION,
+    candidates: [],
+  };
 }
 
 /**
- * @param {string} explicit  a path the user typed in the settings (may be empty)
- * @returns {{path: string, available: boolean, version: string}|null}
+ * Runs the built-in 3D model CLI on a spec file, writes `<id>.glb` into `outDir`
+ * and updates `models.json`. Returns the newly built catalog entries.
  */
-export function findBlender(explicit = '') {
-  const list = explicit ? [explicit, ...candidateExecutables()] : candidateExecutables();
-  for (const p of list) {
-    if (p && fs.existsSync(p) && fs.statSync(p).isFile()) return { path: p, available: true, version: '' };
-  }
-  return null;
-}
-
-/** Runs `blender --version` style probe in background mode; cached per executable. */
-export async function blenderVersion(exe) {
-  if (VERSION_CACHE.has(exe)) return VERSION_CACHE.get(exe);
-  const v = await new Promise((resolve) => {
-    try {
-      const child = spawn(exe, ['-b', '--factory-startup', '--python-exit-code', '1', '--python-expr', "import bpy; print('MIST_VERSION', bpy.app.version_string)"], { windowsHide: true });
-      let out = '';
-      const timer = setTimeout(() => {
-        child.kill();
-        resolve(null);
-      }, 60000);
-      child.stdout.on('data', (d) => (out += String(d)));
-      child.stderr.on('data', (d) => (out += String(d)));
-      child.on('error', () => {
-        clearTimeout(timer);
-        resolve(null);
-      });
-      child.on('close', () => {
-        clearTimeout(timer);
-        const m = out.match(/MIST_VERSION\s+(\S+)/);
-        resolve(m ? m[1] : /Blender\s+(\d+\.\d+[.\d]*)/.exec(out)?.[1] || null);
-      });
-    } catch {
-      resolve(null);
+export function buildModels(spec, outDir, opts = {}) {
+  const { signal, onLine, timeoutMs = 45_000 } = opts;
+  return new Promise((resolve, reject) => {
+    if (!fs.existsSync(BUILTIN_CLI)) {
+      reject(new Error('内置 3D 建模脚本缺失'));
+      return;
     }
-  });
-  VERSION_CACHE.set(exe, v);
-  return v;
-}
+    fs.mkdirSync(outDir, { recursive: true });
+    const specFile = path.join(outDir, `_spec_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.json`);
+    fs.writeFileSync(specFile, JSON.stringify(spec, null, 2));
 
-/**
- * Runs one Blender Python script headless.
- * The script reports progress by printing lines `MIST_PROGRESS <0..1> <text>`.
- * @returns {Promise<{ok: boolean, code: number|null, timedOut: boolean, log: string}>}
- */
-export function runBlenderScript(exe, script, args = [], { timeoutMs = 240000, onProgress = () => {}, onSpawn = () => {} } = {}) {
-  return new Promise((resolve) => {
-    const child = spawn(exe, ['-b', '--factory-startup', '--python-exit-code', '1', '--python', script, '--', ...args], {
+    const child = spawn(process.execPath, [BUILTIN_CLI, '--spec', specFile, '--out', outDir], {
+      cwd: ROOT,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    let log = '';
-    let timedOut = false;
-    try {
-      onSpawn(child); // lets the caller kill a cancelled job
-    } catch {
-      /* ignore */
-    }
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill();
-    }, timeoutMs);
-    const take = (chunk) => {
-      const text = String(chunk);
-      log += text;
-      for (const line of text.split(/\r?\n/)) {
-        const m = /MIST_PROGRESS\s+([\d.]+)\s*(.*)/.exec(line);
-        if (m) {
-          try {
-            onProgress(Math.max(0, Math.min(1, Number(m[1]))), m[2].trim());
-          } catch {
-            /* a progress callback must never break the job */
-          }
-        }
+
+    const log = [];
+    const push = (buf) => {
+      for (const line of buf.toString('utf8').split(/\r?\n/)) {
+        const s = line.trim();
+        if (!s) continue;
+        log.push(s);
+        onLine?.(s);
       }
     };
-    child.stdout.on('data', take);
-    child.stderr.on('data', take);
-    child.on('error', (e) => {
+    child.stdout.on('data', push);
+    child.stderr.on('data', push);
+
+    let killed = false;
+    const stop = (reason) => {
+      if (killed) return;
+      killed = true;
+      try { child.kill(); } catch { /* already dead */ }
+      reject(new Error(reason));
+    };
+    const timer = setTimeout(() => stop('内置 3D 模型生成超时'), timeoutMs);
+    const onAbort = () => stop('已取消');
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    child.on('error', (err) => {
       clearTimeout(timer);
-      resolve({ ok: false, code: null, timedOut: false, log: log + `\n${e.message}` });
+      signal?.removeEventListener('abort', onAbort);
+      try { fs.unlinkSync(specFile); } catch { /* ignore */ }
+      reject(new Error(`无法启动内置 3D 建模器：${err.message}`));
     });
+
     child.on('close', (code) => {
       clearTimeout(timer);
-      resolve({ ok: !timedOut && code === 0, code, timedOut, log });
+      signal?.removeEventListener('abort', onAbort);
+      try { fs.unlinkSync(specFile); } catch { /* ignore */ }
+      if (killed) return;
+      if (code !== 0) {
+        reject(new Error(`内置 3D 建模器退出码 ${code}：${log.slice(-4).join(' | ')}`));
+        return;
+      }
+      const catalogPath = path.join(outDir, 'models.json');
+      try {
+        const cat = JSON.parse(fs.readFileSync(catalogPath, 'utf8'));
+        const wanted = new Set((spec.models || []).map((m) => String(m.id || '').replace(/[^a-z0-9_]/gi, '_').toLowerCase()));
+        const built = Object.values(cat.models || {}).filter((e) => wanted.has(e.id));
+        resolve({ built, log });
+      } catch (e) {
+        reject(new Error(`生成结束但未找到模型目录：${e.message}`));
+      }
     });
   });
 }

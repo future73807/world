@@ -6,12 +6,17 @@
  *   server    http://127.0.0.1:8787/     (runtime/secrets.json holds the AI keys)
  */
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const root = path.resolve(app, '..');
-const port = process.env.PORT || '8787';
+const apiPort = process.env.API_PORT || '8787';
+const vitePort = process.env.PORT || '3000';
+const viteBin =
+  [path.join(app, 'node_modules', 'vite', 'bin', 'vite.js'), path.join(root, 'node_modules', 'vite', 'bin', 'vite.js')].find((p) => fs.existsSync(p)) ||
+  path.join(root, 'node_modules', 'vite', 'bin', 'vite.js');
 
 const kids = [];
 function run(name, args, opts = {}) {
@@ -47,6 +52,6 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(sig, () => shutdown(0));
 }
 
-run('api', [path.join(root, 'server', 'index.mjs')], { env: { ...process.env, PORT: port } });
-run('vite', [path.join(app, 'node_modules', 'vite', 'bin', 'vite.js'), '--port', '5173', '--strictPort', '--host', '127.0.0.1']);
-console.log('\n  迷雾群岛  →  http://127.0.0.1:5173/\n');
+run('api', [path.join(root, 'server', 'index.mjs')], { env: { ...process.env, PORT: apiPort, API_PORT: apiPort } });
+run('vite', [viteBin, '--port', vitePort, '--strictPort', '--host', '0.0.0.0'], { env: { ...process.env, PORT: vitePort, API_PORT: apiPort } });
+console.log(`\n  迷雾群岛  →  http://0.0.0.0:${vitePort}/\n`);

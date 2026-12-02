@@ -10,6 +10,7 @@
     "server": "node ../server/index.mjs",
     "typecheck": "tsc -b",
     "assets:prefabs": "node scripts/run-blender.mjs prefabs",
+    "assets:pack": "node ../models/scripts/build-prefabs-glb.mjs",
     "assets:validate": "node scripts/validate-prefabs.mjs",
     "assets:terrain": "node scripts/export-terrain.mjs && node scripts/run-blender.mjs terrain",
     "assets:terrain:export": "node scripts/run-blender.mjs terrain-export",

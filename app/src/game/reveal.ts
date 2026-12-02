@@ -7,94 +7,66 @@
  * the noise of the land, so the map reads as a coastline under cloud and not as a
  * grid of squares.
  */
-import { IslandField, TILE, tileKey, tileOf } from './world';
+import { IslandField, TILE } from './world';
 
-/** how far from the shore the map still shows the water (BU) */
-const SHORE_HALO = 12;
-/** the cloud over the frontier breaks up between these two distances in from the tile border (BU) */
-const FRINGE_MIN = 2;
-const FRINGE_SPAN = 7;
-/** how far the ragged edge of the shore halo wanders either way (BU) */
-const RAG = 6.5;
-/** strip around the tile that has to be looked at to find the shore and the neighbours (BU) */
-const MARGIN = 24;
-/** one cell of the reveal grid (BU) */
-const CELL = 1;
+/** how far from the shore the map still shows clear water (BU) */
+const SHORE_HALO = 15;
+/** wide organic feather band where water melts smoothly into drifting clouds (BU) */
+const SHORE_FEATHER = 18;
+/** how far the ragged organic edge of the shore halo wanders either way (BU) */
+const RAG = 9.0;
+/** strip around the tile examined for coastline + soft sea halo (BU) */
+const MARGIN = 44;
+/** one cell of the reveal grid (BU) — bilinearly upsampled & blurred onto fog mask */
+const CELL = 2;
 const INF = 1e9;
-const DIAG = Math.SQRT2;
+const DIAG = Math.SQRT2 * CELL;
 
-interface Square {
-  x0: number;
-  z0: number;
-  x1: number;
-  z1: number;
+function smooth01(e0: number, e1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
 }
-
-const distToSquare = (x: number, z: number, s: Square) => Math.hypot(Math.max(s.x0 - x, 0, x - s.x1), Math.max(s.z0 - z, 0, z - s.z1));
 
 let sheet: HTMLCanvasElement | null = null;
 
 /**
- * Clears the mist over a tile on the fog mask `ctx` draws on (a `size` px square
- * covering `span` BU, centred on the world origin): alpha is taken away where the
- * tile is now visible.
+ * Clears the mist over a tile and its curving coastal waters on the fog mask `ctx`
+ * (a `size` px square covering `span` BU, centred on the world origin).
+ * Because visibility follows distance from actual dry ground with a wide feathered
+ * noise edge (never clipped to square tile borders), the coastline melts naturally
+ * into the drifting clouds.
  */
 export function revealTile(field: IslandField, tile: { x: number; z: number }, ctx: CanvasRenderingContext2D, span: number, size: number): void {
   const x0 = tile.x * TILE - TILE / 2 - MARGIN;
   const z0 = tile.z * TILE - TILE / 2 - MARGIN;
   const n = Math.round((TILE + MARGIN * 2) / CELL);
   const total = n * n;
-  const opened = new Uint8Array(total);
   const land = new Uint8Array(total);
-  // distance (BU) from each cell to the nearest opened dry ground
   const shore = new Float32Array(total);
-
-  // the tiles in and around the strip, with the unopened squares each one borders
-  const tx0 = tileOf(x0, z0)[0];
-  const tz0 = tileOf(x0, z0)[1];
-  const tx1 = tileOf(x0 + n * CELL, z0 + n * CELL)[0];
-  const tz1 = tileOf(x0 + n * CELL, z0 + n * CELL)[1];
-  const beyond = new Map<number, Square[]>();
-  const squareOf = (x: number, z: number): Square => ({ x0: x * TILE - TILE / 2, z0: z * TILE - TILE / 2, x1: x * TILE + TILE / 2, z1: z * TILE + TILE / 2 });
-  for (let tz = tz0; tz <= tz1; tz++) {
-    for (let tx = tx0; tx <= tx1; tx++) {
-      if (!field.get(tx, tz)) continue;
-      const list: Square[] = [];
-      for (let dz = -1; dz <= 1; dz++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          if ((dx || dz) && !field.get(tx + dx, tz + dz)) list.push(squareOf(tx + dx, tz + dz));
-        }
-      }
-      beyond.set(tileKey(tx, tz), list);
-    }
-  }
 
   for (let j = 0; j < n; j++) {
     const z = z0 + (j + 0.5) * CELL;
     for (let i = 0; i < n; i++) {
       const k = j * n + i;
       const x = x0 + (i + 0.5) * CELL;
-      const [tx, tz] = tileOf(x, z);
-      if (!field.get(tx, tz)) {
+      if (field.height(x, z) >= 0.05) {
+        land[k] = 1;
+        shore[k] = 0;
+      } else {
         shore[k] = INF;
-        continue;
       }
-      opened[k] = 1;
-      // the floor of an unopened tile is sea, so this is the ground only where it is open
-      if (field.height(x, z) >= 0.05) land[k] = 1;
-      else shore[k] = INF;
     }
   }
 
-  // distance to the nearest dry cell: two sweeps of a chamfer transform
+  // distance (BU) to nearest dry ground: two sweeps of a chamfer transform
   for (let j = 0; j < n; j++) {
     for (let i = 0; i < n; i++) {
       const k = j * n + i;
       if (!shore[k]) continue;
       let d = shore[k];
-      if (i > 0) d = Math.min(d, shore[k - 1] + 1);
+      if (i > 0) d = Math.min(d, shore[k - 1] + CELL);
       if (j > 0) {
-        d = Math.min(d, shore[k - n] + 1);
+        d = Math.min(d, shore[k - n] + CELL);
         if (i > 0) d = Math.min(d, shore[k - n - 1] + DIAG);
         if (i < n - 1) d = Math.min(d, shore[k - n + 1] + DIAG);
       }
@@ -105,9 +77,9 @@ export function revealTile(field: IslandField, tile: { x: number; z: number }, c
     for (let i = n - 1; i >= 0; i--) {
       const k = j * n + i;
       let d = shore[k];
-      if (i < n - 1) d = Math.min(d, shore[k + 1] + 1);
+      if (i < n - 1) d = Math.min(d, shore[k + 1] + CELL);
       if (j < n - 1) {
-        d = Math.min(d, shore[k + n] + 1);
+        d = Math.min(d, shore[k + n] + CELL);
         if (i < n - 1) d = Math.min(d, shore[k + n + 1] + DIAG);
         if (i > 0) d = Math.min(d, shore[k + n - 1] + DIAG);
       }
@@ -124,19 +96,13 @@ export function revealTile(field: IslandField, tile: { x: number; z: number }, c
     const z = z0 + (j + 0.5) * CELL;
     for (let i = 0; i < n; i++) {
       const k = j * n + i;
-      if (!opened[k]) continue;
+      if (!land[k] && shore[k] > SHORE_HALO + RAG + SHORE_FEATHER) continue;
       const x = x0 + (i + 0.5) * CELL;
-      // how far in from the frontier the cloud breaks here: never right on the
-      // border, or a straight edge of tile would show wherever the noise ran low
       const e = field.edgeNoise(x, z);
-      const fringe = FRINGE_MIN + FRINGE_SPAN * (0.5 + 0.5 * e);
-      const [tx, tz] = tileOf(x, z);
-      let d = INF;
-      for (const s of beyond.get(tileKey(tx, tz)) ?? []) d = Math.min(d, distToSquare(x, z, s));
-      if (d <= fringe) continue;
-      // dry ground is seen; water for a little way out from the shore, less where
-      // the cloud hangs low
-      if (land[k] || shore[k] < SHORE_HALO + e * RAG) img.data[k * 4 + 3] = 255;
+      const haloLimit = SHORE_HALO + e * RAG;
+      const tShore = land[k] ? 1 : 1 - smooth01(haloLimit - 4, haloLimit + SHORE_FEATHER, shore[k]);
+      const a = Math.round(tShore * 255);
+      if (a > 0) img.data[k * 4 + 3] = a;
     }
   }
   sctx.putImageData(img, 0, 0);

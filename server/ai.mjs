@@ -1,178 +1,283 @@
 /**
- * Talking to a language model through an OpenAI-compatible chat endpoint — the one
- * thing the player configures: address, model name, key.
- *
- * Services differ in how much they think before answering and in which parameters
- * they accept. The request path copes with all of it (measured against a real relay):
- *   - thinking models spend their output budget on reasoning: ask for the lowest
- *     reasoning effort, and if the answer is still nothing but reasoning, let the
- *     model finish thinking once with a much larger budget;
- *   - a service that does not know a parameter rejects the request with a 400: the
- *     parameter is dropped and the request sent again;
- *   - a relay sometimes has no upstream for a moment (429/502/503/504): one retry.
- * Keys never leave this process: they are read from runtime/secrets.json and sent
- * only to the endpoint the player configured.
+ * Multi-format LLM adapter supporting OpenAI Compatible, Anthropic, and Google Gemini APIs.
+ * Supports configurable thinking mode and input/output token limits.
+ * API keys live strictly server-side and are never returned to the browser.
  */
 
-function baseUrl(cfg) {
-  return String(cfg.base_url || '').replace(/\/+$/, '');
+export const SUPPORTED_FORMATS = ['openai', 'anthropic', 'gemini'];
+export const SUPPORTED_THINKING = ['off', 'auto', 'low', 'medium', 'high'];
+
+export function normalizeBase(url) {
+  return String(url || '').trim().replace(/\/+$/, '');
 }
 
-/** Error text in one readable sentence, whatever shape the service's error body has. */
-function describeError(status, body) {
-  let detail = '';
+/** Rejects malformed URLs and non-HTTP(S) schemes; blocks cloud metadata endpoints. */
+export function validateBaseUrl(url) {
+  const s = normalizeBase(url);
+  if (!s) throw new Error('未填写 API 地址');
+  let u;
   try {
-    const j = JSON.parse(body);
-    detail = j?.error?.message || j?.message || j?.error || j?.msg || '';
-    if (typeof detail !== 'string') detail = JSON.stringify(detail);
+    u = new URL(s);
   } catch {
-    detail = String(body || '').slice(0, 200);
+    throw new Error('API 地址格式不正确');
   }
-  const hint =
-    status === 401 || status === 403
-      ? '鉴权失败：Key 不对'
-      : status === 404
-        ? '接口地址或模型名不对（404）'
-        : status === 429
-          ? '请求过多或额度不足（429）'
-          : status >= 500
-            ? '服务商暂时不可用'
-            : '';
-  return `${status || '无响应'}${hint ? ' · ' + hint : ''}${detail ? ' · ' + detail.slice(0, 160) : ''}`;
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') {
+    throw new Error('API 地址仅支持 http 或 https 协议');
+  }
+  const host = u.hostname.toLowerCase();
+  if (host === '169.254.169.254' || host === 'metadata.google.internal' || host === 'metadata') {
+    throw new Error('不允许访问内部元数据地址');
+  }
+  return s;
 }
 
-async function postJson(url, { headers = {}, body, timeoutMs = 60000 }) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body), signal: ctrl.signal });
-    const text = await res.text();
-    return { status: res.status, ok: res.ok, text };
-  } catch (e) {
-    const msg = e?.name === 'AbortError' ? `请求超时（${Math.round(timeoutMs / 1000)} 秒）` : `连不上接口：${e?.cause?.code || e?.message || e}`;
-    return { status: 0, ok: false, text: msg };
-  } finally {
-    clearTimeout(timer);
-  }
+export function normalizeFormat(fmt) {
+  const f = String(fmt || 'openai').trim().toLowerCase();
+  return SUPPORTED_FORMATS.includes(f) ? f : 'openai';
 }
 
-/** Extracts the first balanced JSON object from a model reply, tolerating code fences and prose. */
-export function extractJson(text) {
-  if (typeof text !== 'string') return null;
-  let s = text.replace(/```(?:json)?/gi, '').trim();
-  const start = s.indexOf('{');
-  if (start < 0) return null;
-  let depth = 0;
-  let inStr = false;
-  let esc = false;
-  for (let i = start; i < s.length; i++) {
-    const ch = s[i];
-    if (inStr) {
-      if (esc) esc = false;
-      else if (ch === '\\') esc = true;
-      else if (ch === '"') inStr = false;
-      continue;
-    }
-    if (ch === '"') inStr = true;
-    else if (ch === '{') depth++;
-    else if (ch === '}') {
-      depth--;
-      if (depth === 0) {
-        const cand = s.slice(start, i + 1);
-        try {
-          return JSON.parse(cand);
-        } catch {
-          /* keep scanning for a later, well-formed object */
-        }
-      }
-    }
-  }
-  return null;
-}
-
-const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
-
-async function chatOpenAI(cfg, system, user, opts) {
-  const url = `${baseUrl(cfg)}/chat/completions`;
-  const headers = { Authorization: `Bearer ${cfg.key}` };
-  const messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
-  const bodyFor = (maxTokens) => ({
-    model: cfg.model,
-    messages,
-    max_tokens: maxTokens,
-    temperature: opts.temperature,
-    // a plain connectivity check asks for nothing special
-    ...(opts.thinking === false ? {} : { reasoning_effort: 'low' }),
-    ...(opts.jsonMode ? { response_format: { type: 'json_object' } } : {}),
-  });
-
-  const send = async (body, timeoutMs) => {
-    let r = await postJson(url, { headers, body, timeoutMs });
-    // a service that does not know a parameter rejects the whole request: drop it, once each
-    if (!r.ok && r.status === 400 && body.reasoning_effort) {
-      delete body.reasoning_effort;
-      r = await postJson(url, { headers, body, timeoutMs });
-    }
-    if (!r.ok && r.status === 400 && body.response_format) {
-      delete body.response_format;
-      r = await postJson(url, { headers, body, timeoutMs });
-    }
-    if (!r.ok && (r.status === 429 || r.status === 502 || r.status === 503 || r.status === 504)) {
-      await wait(1500);
-      r = await postJson(url, { headers, body, timeoutMs });
-    }
-    if (!r.ok) return { error: describeError(r.status, r.text) };
-    let j;
-    try {
-      j = JSON.parse(r.text);
-    } catch {
-      return { error: '服务商返回的不是 JSON' };
-    }
-    const message = j?.choices?.[0]?.message ?? {};
-    const content = message.content ?? j?.choices?.[0]?.text ?? j?.output?.text;
-    const text = Array.isArray(content) ? content.map((c) => c?.text || c?.content || '').join('') : String(content ?? '');
-    const reasoning = message.reasoning_content || message.reasoning || message.thinking || '';
-    return { text, reasoning: typeof reasoning === 'string' ? reasoning : '', finish: j?.choices?.[0]?.finish_reason, usage: j?.usage, modelEcho: j?.model };
-  };
-
-  const answer = (a) => ({ ok: true, text: a.text, truncated: a.finish === 'length', usage: a.usage, model: a.modelEcho });
-  const first = await send(bodyFor(opts.maxTokens), opts.timeoutMs);
-  if (first.error) return { ok: false, error: first.error };
-  if (first.text.trim()) return answer(first);
-  if (first.reasoning) {
-    // the budget ran out before the answer: let the model finish thinking once
-    const second = await send(bodyFor(Math.max(opts.maxTokens * 6, 12000)), Math.max(opts.timeoutMs, 150000));
-    if (second.error) return { ok: false, error: second.error };
-    if (second.text.trim()) return answer(second);
-    return { ok: false, error: '模型只输出了思考过程，没有给出答案', usage: second.usage };
-  }
-  if (opts.allowEmpty) return answer(first);
-  return { ok: false, error: '模型返回了空内容' };
+export function normalizeThinking(t) {
+  const v = String(t || 'auto').trim().toLowerCase();
+  return SUPPORTED_THINKING.includes(v) ? v : 'auto';
 }
 
 /**
- * One call to the configured model.
- * @param {object} cfg  { base_url, model, key }
- * @returns {Promise<{ok:boolean, text?:string, error?:string, latency_ms:number, usage?:object, model?:string, truncated?:boolean}>}
+ * Builds the HTTP request URL, headers, and JSON body for any of the 3 supported formats.
+ * Exported as pure logic for unit testing.
  */
-export async function chat(cfg, system, user, opts = {}) {
-  const o = {
-    maxTokens: opts.maxTokens ?? 1800,
-    temperature: opts.temperature ?? 0.7,
-    timeoutMs: opts.timeoutMs ?? 60000,
-    jsonMode: opts.jsonMode ?? true,
-    allowEmpty: opts.allowEmpty ?? false,
-    thinking: opts.thinking ?? true,
-  };
-  if (!String(cfg?.base_url || '').trim()) return { ok: false, error: '未填写接口地址', latency_ms: 0 };
-  if (!String(cfg?.model || '').trim()) return { ok: false, error: '未填写模型名称', latency_ms: 0 };
-  if (!String(cfg?.key || '').trim()) return { ok: false, error: '未填写 API Key', latency_ms: 0 };
-  const t0 = Date.now();
-  let r;
-  try {
-    r = await chatOpenAI(cfg, system, user, o);
-  } catch (e) {
-    r = { ok: false, error: `调用出错：${e?.message || e}` };
+export function buildRequest(cfg, opts) {
+  const format = normalizeFormat(cfg.format);
+  const base = validateBaseUrl(cfg.base_url);
+  const model = String(cfg.model || '').trim();
+  const key = String(cfg.key || '').trim();
+  if (!model) throw new Error('未填写模型 ID');
+  if (!key) throw new Error('未填写 API Key');
+
+  const { system = '', user = '', maxTokens, temperature = 0.45, json = false } = opts;
+  const thinking = normalizeThinking(cfg.thinking);
+  const configuredOut = Math.max(256, Math.min(262144, Number(cfg.max_output_tokens) || 8192));
+  const outLimit = Math.min(configuredOut, Math.max(256, Number(maxTokens) || configuredOut));
+
+  if (format === 'anthropic') {
+    const endpoint = base.endsWith('/messages') ? base : `${base}/messages`;
+    const body = {
+      model,
+      max_tokens: outLimit,
+      system: system || undefined,
+      messages: [{ role: 'user', content: user }],
+    };
+    if (thinking !== 'off' && thinking !== 'auto') {
+      const budgetMap = { low: 1024, medium: 2048, high: 4096 };
+      const budget = Math.min(Math.max(1024, budgetMap[thinking] || 1024), Math.max(1024, outLimit - 512));
+      if (outLimit > budget + 256) {
+        body.thinking = { type: 'enabled', budget_tokens: budget };
+      }
+    } else if (thinking === 'off') {
+      body.temperature = temperature;
+    } else {
+      body.temperature = temperature;
+    }
+    return {
+      format,
+      url: endpoint,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': key,
+        'anthropic-version': '2023-06-01',
+      },
+      body,
+    };
   }
-  return { ...r, latency_ms: Date.now() - t0 };
+
+  if (format === 'gemini') {
+    const cleanBase = base.replace(/\/models\/[^/]+(:generateContent)?$/i, '');
+    const endpoint = `${cleanBase}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
+    const generationConfig = {
+      temperature,
+      maxOutputTokens: outLimit,
+    };
+    if (json) generationConfig.responseMimeType = 'application/json';
+    if (thinking === 'off') {
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    } else if (thinking === 'low' || thinking === 'medium' || thinking === 'high') {
+      const b = { low: 1024, medium: 2048, high: 4096 }[thinking];
+      generationConfig.thinkingConfig = { thinkingBudget: b };
+    }
+    const body = {
+      ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+      contents: [{ role: 'user', parts: [{ text: user }] }],
+      generationConfig,
+    };
+    return {
+      format,
+      url: endpoint,
+      headers: { 'Content-Type': 'application/json' },
+      body,
+    };
+  }
+
+  // Default: OpenAI Compatible
+  const endpoint = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
+  const messages = [];
+  if (system) messages.push({ role: 'system', content: system });
+  messages.push({ role: 'user', content: user });
+  const body = {
+    model,
+    messages,
+    temperature,
+    max_tokens: outLimit,
+  };
+  if (json) body.response_format = { type: 'json_object' };
+  if (thinking === 'off') {
+    body.reasoning_effort = 'none';
+  } else if (thinking === 'low' || thinking === 'medium' || thinking === 'high') {
+    body.reasoning_effort = thinking;
+  }
+  return {
+    format,
+    url: endpoint,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${key}`,
+    },
+    body,
+  };
+}
+
+/** Extracts assistant text content from any of the 3 response payloads. */
+export function extractText(format, data) {
+  if (!data || typeof data !== 'object') return '';
+  if (format === 'anthropic') {
+    const blocks = Array.isArray(data.content) ? data.content : [];
+    const textBlock = blocks.filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('\n');
+    return textBlock.trim();
+  }
+  if (format === 'gemini') {
+    const parts = data.candidates?.[0]?.content?.parts || [];
+    return parts.filter((p) => p && typeof p.text === 'string' && !p.thought).map((p) => p.text).join('\n').trim();
+  }
+  const msg = data.choices?.[0]?.message || {};
+  if (typeof msg.content === 'string' && msg.content.trim()) return msg.content.trim();
+  if (Array.isArray(msg.content)) {
+    return msg.content.map((p) => (typeof p === 'string' ? p : p?.text || '')).join('\n').trim();
+  }
+  return '';
+}
+
+/** Robustly parses a JSON object even if the model wraps it in <think> blocks or markdown fences. */
+export function extractJson(raw) {
+  let s = String(raw || '').trim();
+  // Strip <think>...</think> reasoning blocks if present
+  s = s.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const fenced = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced) s = fenced[1].trim();
+  try {
+    return JSON.parse(s);
+  } catch {
+    const a = s.indexOf('{');
+    const b = s.lastIndexOf('}');
+    if (a >= 0 && b > a) return JSON.parse(s.slice(a, b + 1));
+    throw new Error('模型返回的内容不是有效的 JSON');
+  }
+}
+
+async function rawFetch(url, headers, body, signal, timeoutMs) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  const onAbort = () => ctl.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: ctl.signal,
+    });
+    const text = await res.text();
+    let data = null;
+    try { data = JSON.parse(text); } catch { /* non-JSON error body */ }
+    return { ok: res.ok, status: res.status, text, data };
+  } catch (e) {
+    if (e?.name === 'AbortError') {
+      throw new Error(signal?.aborted ? '已取消' : `请求超时（>${Math.round(timeoutMs / 1000)}s）`);
+    }
+    throw new Error(`连接失败：${e?.message || e}`);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+function waitMs(ms, signal) {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(t);
+      reject(new Error('已取消'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+export async function chat(cfg, opts) {
+  const { signal, timeoutMs = 110_000 } = opts;
+  const req = buildRequest(cfg, opts);
+  let body = { ...req.body };
+  let res = null;
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    res = await rawFetch(req.url, req.headers, body, signal, timeoutMs);
+    if (res.ok) {
+      const content = extractText(req.format, res.data);
+      if (content) {
+        return { content, model: res.data?.model || cfg.model };
+      }
+      // Reasoning models (e.g. GLM-5.3-Flash) can exhaust max_tokens inside reasoning_content;
+      // bump max_tokens cleanly and retry once.
+      const maxCap = Math.max(2048, Math.min(262144, Number(cfg.max_output_tokens) || 16384));
+      if (req.format === 'openai' && (body.max_tokens || 0) < maxCap && attempt < 2) {
+        body = { ...body, max_tokens: Math.min(maxCap, Math.max(4096, (body.max_tokens || 2048) * 2)) };
+        continue;
+      }
+      throw new Error('模型返回了空内容');
+    }
+
+    // Some OpenAI-compatible gateways reject `reasoning_effort` or `response_format` with 400/503
+    if (
+      req.format === 'openai' &&
+      (res.status === 400 || res.status === 503) &&
+      (body.reasoning_effort !== undefined || body.response_format !== undefined)
+    ) {
+      const nextBody = { ...body };
+      delete nextBody.reasoning_effort;
+      if (res.status === 400) delete nextBody.response_format;
+      body = nextBody;
+      await waitMs(600, signal);
+      continue;
+    }
+
+    // Transient gateway/provider hiccup (e.g. 502/503/429)
+    if ((res.status === 429 || res.status === 502 || res.status === 503) && attempt < 2) {
+      await waitMs(1200 * (attempt + 1), signal);
+      continue;
+    }
+    break;
+  }
+
+  const msg = res?.data?.error?.message || res?.data?.msg || res?.data?.message || res?.text?.slice(0, 240) || `HTTP ${res?.status || 'ERR'}`;
+  throw new Error(`${res?.status || 500} ${msg}`);
+}
+
+export async function probe(cfg) {
+  const t0 = Date.now();
+  const r = await chat(cfg, {
+    user: 'Reply with OK only.',
+    maxTokens: 1024,
+    temperature: 0,
+    timeoutMs: 35_000,
+  });
+  return { ok: true, model: r.model, latency_ms: Date.now() - t0, message: r.content.slice(0, 80) };
 }

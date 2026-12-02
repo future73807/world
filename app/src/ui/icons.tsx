@@ -25,6 +25,7 @@ import {
   Sparkles,
   Route,
   Footprints,
+  WandSparkles,
 } from 'lucide-react';
 
 /**
@@ -72,6 +73,9 @@ export const IconSliders = ({ size, className }: P) => (
 );
 export const IconSparkles = ({ size, className }: P) => (
   <Sparkles size={size} strokeWidth={1.8} className={className} aria-hidden />
+);
+export const IconCreateMode = ({ size = 17, className }: P) => (
+  <WandSparkles size={size} strokeWidth={1.9} className={className} absoluteStrokeWidth aria-hidden />
 );
 export const IconRoute = ({ size, className }: P) => (
   <Route size={size} strokeWidth={1.8} className={className} aria-hidden />
