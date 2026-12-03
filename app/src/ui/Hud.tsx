@@ -22,6 +22,8 @@ interface HudProps {
   inWater?: boolean;
   /** the eye is under the surface */
   underwater?: boolean;
+  /** optional ref for rAF-driven smooth fade coordination (e.g. HelpBook open/close) */
+  hudRef?: React.RefObject<HTMLDivElement | null>;
   /** true whenever a page owns the screen */
   hidden?: boolean;
   /** tile grid drawn on the minimap */
@@ -48,11 +50,11 @@ interface HudProps {
  */
 export function Hud({
   minimapSource, exploredSource, fogVersion, px, pz, cameraYaw, stamina, device,
-  hidden, grid, gen, onOpenMap, onOpenHelp, onOpenSettings, onOpenGenerate, onDash,
+  hudRef, hidden, grid, gen, onOpenMap, onOpenHelp, onOpenSettings, onOpenGenerate, onDash,
   inWater, underwater, onJump, onDive,
 }: HudProps) {
   return (
-    <div className={`hud ${hidden ? 'hidden' : ''}`}>
+    <div ref={hudRef} className={`hud ${hidden ? 'hidden' : ''}`}>
       {/* under the surface the whole picture is seen through water */}
       <div className={`underwater ${underwater ? 'on' : ''}`} aria-hidden />
 

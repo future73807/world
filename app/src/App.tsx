@@ -85,6 +85,7 @@ function GenCard({
 
 export default function App() {
   const hostRef = useRef<HTMLDivElement>(null);
+  const hudRef = useRef<HTMLDivElement>(null);
   const gameRef = useRef<Game | null>(null);
   const inputRef = useRef<InputController | null>(null);
   const musicRef = useRef<AmbientMusic | null>(null);
@@ -107,6 +108,7 @@ export default function App() {
   });
 
   const [mode, setMode] = useState<Mode>('playing');
+  const [helpActive, setHelpActive] = useState(false);
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [pendingTile, setPendingTile] = useState<{ x: number; z: number } | null>(null);
 
@@ -325,11 +327,17 @@ export default function App() {
     };
   }, [booted, settings.musicOn, settings.musicVolume]);
 
+  modeRef.current = mode;
+  if (mode === 'help' && !helpActive) {
+    setHelpActive(true);
+  }
+
   useEffect(() => {
     modeRef.current = mode;
-    const frozen = mode !== 'playing' || aiModalOpen;
+    const helpOverlay = mode === 'help' || helpActive;
+    const frozen = mode !== 'playing' || aiModalOpen || helpActive;
     gameRef.current?.setFrozen(frozen);
-    gameRef.current?.setPausedRender(mode === 'map' || mode === 'help');
+    gameRef.current?.setPausedRender(mode === 'map' || helpOverlay);
     if (inputRef.current) inputRef.current.suspendLook = frozen;
     if (frozen) inputRef.current?.releaseLock();
     if (mode === 'generate' || aiModalOpen) {
@@ -339,7 +347,20 @@ export default function App() {
         .catch(() => setAiStatus(null))
         .finally(() => setAiChecked(true));
     }
-  }, [mode, aiModalOpen]);
+  }, [mode, aiModalOpen, helpActive]);
+
+  const handleHelpBackdropProgress = useCallback((p: number) => {
+    const el = hudRef.current;
+    if (!el) return;
+    if (modeRef.current === 'playing' || modeRef.current === 'help') {
+      el.style.opacity = Math.max(0, Math.min(1, 1 - p)).toFixed(3);
+    }
+  }, []);
+
+  const handleHelpExited = useCallback(() => {
+    setHelpActive(false);
+    if (hudRef.current) hudRef.current.style.opacity = '';
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -498,6 +519,7 @@ export default function App() {
       )}
 
       <Hud
+        hudRef={hudRef}
         minimapSource={minimap}
         exploredSource={explored}
         fogVersion={fogVersion}
@@ -508,7 +530,7 @@ export default function App() {
         inWater={pose.inWater}
         underwater={pose.underwater}
         device={device}
-        hidden={mode !== 'playing' || aiModalOpen}
+        hidden={(mode !== 'playing' && mode !== 'help') || aiModalOpen}
         grid={grid}
         gen={gen}
         onOpenMap={() => setMode('map')}
@@ -523,14 +545,14 @@ export default function App() {
         onDive={(v) => gameRef.current?.requestDive(v)}
       />
 
-      {settings.showFps && mode === 'playing' && fpsText && <div className="fps-readout">{fpsText}</div>}
+      {settings.showFps && mode === 'playing' && !helpActive && fpsText && <div className="fps-readout">{fpsText}</div>}
 
       {gen && gen.active && (
         <GenCard
           progress={gen.progress}
           stage={gen.stage}
           detail={gen.detail}
-          hidden={mode !== 'playing'}
+          hidden={mode !== 'playing' || helpActive}
           onCancel={() => gameRef.current?.cancelGenerate()}
         />
       )}
@@ -553,7 +575,13 @@ export default function App() {
         />
       )}
 
-      <HelpBook open={mode === 'help'} onClose={() => setMode('playing')} />
+      <HelpBook
+        open={mode === 'help'}
+        immediateClose={mode !== 'playing' && mode !== 'help'}
+        onBackdropProgress={handleHelpBackdropProgress}
+        onExited={handleHelpExited}
+        onClose={() => setMode('playing')}
+      />
 
       {mode === 'settings' && (
         <SettingsPanel

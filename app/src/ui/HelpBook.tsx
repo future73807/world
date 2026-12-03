@@ -6,6 +6,12 @@ import { computePageCurl, easePageCurl } from '../lib/pageCurlMath';
 interface HelpBookProps {
   open: boolean;
   onClose: () => void;
+  /** Skip closing animation when immediately switching to another full-screen overlay (e.g. Map/Settings). */
+  immediateClose?: boolean;
+  /** Continuous backdrop visibility progress (0 = clear world, 1 = fully blurred modal) for synced HUD dissolve. */
+  onBackdropProgress?: (progress: number) => void;
+  /** Fired once the closing animation finishes and the book fully unmounts. */
+  onExited?: () => void;
 }
 
 const KEY_ROWS: [string, string][] = [
@@ -26,11 +32,44 @@ interface SheetDef {
   back: React.ReactNode;
 }
 
-type BookStage = 'unmounted' | 'closed' | 'open' | 'closing';
+type BookPhase = 'unmounted' | 'opening' | 'open' | 'closing';
 
-const OPEN_HOLD_MS = 170; // show the closed walnut-leather cover clearly before swinging open
-const CLOSE_UNMOUNT_MS = 780;
+const OPEN_ENTRY_DURATION = 120; // ms: closed leather book glides cleanly into place before cover lifts
+const OPEN_SWING_DURATION = 640; // ms: 2026-11-29 3D cover swing (0deg -> -180deg) + center glide
+const OPEN_BG_DURATION = 240; // ms: continuous optical blur pull (0px -> 14px)
+const CLOSE_COVER_DURATION = 560; // ms: 2026-11-29 reverse cover fold (-180deg -> 0deg)
+const CLOSE_BOOK_DURATION = 580; // ms: 2026-11-29 slide back to center
+const CLOSE_FADE_DURATION = 220; // ms: post-close closed volume + optical blur release
 const CURL_DURATION = 860; // ms: graceful single-leaf corner peel, diagonal roll, cushioned settle
+
+const clamp01 = (v: number) => (v <= 0 ? 0 : v >= 1 ? 1 : v);
+
+/** Exact cubic-bezier(x1, y1, x2, y2) timing curve matching CSS transitions frame-for-frame. */
+function cubicBezier(x1: number, y1: number, x2: number, y2: number, x: number): number {
+  const t0 = clamp01(x);
+  if (t0 === 0 || t0 === 1) return t0;
+  const cx = 3 * x1;
+  const bx = 3 * (x2 - x1) - cx;
+  const ax = 1 - cx - bx;
+  const cy = 3 * y1;
+  const by = 3 * (y2 - y1) - cy;
+  const ay = 1 - cy - by;
+  const sampleX = (u: number) => ((ax * u + bx) * u + cx) * u;
+  const sampleDX = (u: number) => (3 * ax * u + 2 * bx) * u + cx;
+  const sampleY = (u: number) => ((ay * u + by) * u + cy) * u;
+  let u = t0;
+  for (let i = 0; i < 6; i++) {
+    const err = sampleX(u) - t0;
+    const d = sampleDX(u);
+    if (Math.abs(err) < 1e-5 || Math.abs(d) < 1e-6) break;
+    u = clamp01(u - err / d);
+  }
+  return sampleY(u);
+}
+
+const easeOpen = (t: number) => cubicBezier(0.28, 0.06, 0.2, 1, t);
+const easeClose = (t: number) => cubicBezier(0.32, 0.04, 0.22, 1, t);
+const easeStd = (t: number) => cubicBezier(0.22, 1, 0.36, 1, t);
 
 function TitleBoardContent() {
   return (
@@ -55,67 +94,344 @@ function TitleBoardContent() {
  * - True continuous diagonal curled-edge inner page turn ("卷边翻页") driven via pageCurlMath.ts at locked 60fps
  *   with zero PPT strip slicing, zero text mirroring, and realistic curved highlight & cast shadows
  */
-export function HelpBook({ open, onClose }: HelpBookProps) {
-  const [stage, setStage] = useState<BookStage>(open ? 'closed' : 'unmounted');
+export function HelpBook({
+  open,
+  onClose,
+  immediateClose = false,
+  onBackdropProgress,
+  onExited,
+}: HelpBookProps) {
+  const [phase, setPhase] = useState<BookPhase>(open ? 'opening' : 'unmounted');
+  const [prevOpen, setPrevOpen] = useState(open);
   const [flipped, setFlipped] = useState(0); // 0..sheets.length
   const [activeTurn, setActiveTurn] = useState<{ sheet: number; nextFlipped: number; dir: 1 | -1 } | null>(null);
 
+  // Synchronous render-time phase sync eliminates the 1-frame blank gap when opening or closing
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open) {
+      setActiveTurn(null);
+      setFlipped(0);
+      setPhase('opening');
+    } else if (immediateClose) {
+      setActiveTurn(null);
+      setPhase('unmounted');
+    } else if (phase !== 'unmounted' && phase !== 'closing') {
+      if (activeTurn) {
+        setFlipped(activeTurn.nextFlipped);
+        setActiveTurn(null);
+      }
+      setPhase('closing');
+    }
+  } else if (!open && immediateClose && phase !== 'unmounted') {
+    setActiveTurn(null);
+    setPhase('unmounted');
+  }
+
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const perspectiveRef = useRef<HTMLDivElement>(null);
   const bookRef = useRef<HTMLDivElement>(null);
+  const coverRef = useRef<HTMLDivElement>(null);
+  const shellLeftRef = useRef<HTMLDivElement>(null);
+  const halfLeftRef = useRef<HTMLDivElement>(null);
+  const arrowLeftRef = useRef<HTMLButtonElement>(null);
+  const arrowRightRef = useRef<HTMLButtonElement>(null);
   const curlFrontRef = useRef<HTMLDivElement>(null);
   const curlBackWrapRef = useRef<HTMLDivElement>(null);
   const curlBackRef = useRef<HTMLDivElement>(null);
   const curlCreaseRef = useRef<HTMLDivElement>(null);
   const curlUnderShadowRef = useRef<HTMLDivElement>(null);
+  const curlLandingPeelRef = useRef<HTMLSpanElement>(null);
 
-  const openTimer = useRef(0);
-  const closeTimer = useRef(0);
+  const coverRafRef = useRef(0);
+  const handoffRafRef = useRef(0);
   const turnRafRef = useRef(0);
   const turnAnimRef = useRef<{ sheet: number; nextFlipped: number; dir: 1 | -1; start: number } | null>(null);
+  const animStateRef = useRef({ entry: 0, openK: 0, bg: 0, arrow: 0 });
+  const wasMountedRef = useRef(open);
   const flippedRef = useRef(0);
   flippedRef.current = flipped;
-  const stageRef = useRef<BookStage>(stage);
-  stageRef.current = stage;
+  const phaseRef = useRef<BookPhase>(phase);
+  phaseRef.current = phase;
+  const onBackdropProgressRef = useRef(onBackdropProgress);
+  onBackdropProgressRef.current = onBackdropProgress;
+  const onExitedRef = useRef(onExited);
+  onExitedRef.current = onExited;
 
-  // Classic smooth closed-volume -> open-spread -> reverse-close cover lifecycle
-  useEffect(() => {
-    window.clearTimeout(openTimer.current);
-    window.clearTimeout(closeTimer.current);
+  const applyCoverFrame = useCallback(
+    (opts: {
+      bg: number;
+      entry: number;
+      bookK: number;
+      openK: number;
+      arrowOp: number;
+      coverVisible: boolean;
+      shellLeftVisible: boolean;
+      shellLeftShadow: boolean;
+      halfLeftVisible: boolean;
+    }) => {
+      const bg = clamp01(opts.bg);
+      const entry = clamp01(opts.entry);
+      const bookK = clamp01(opts.bookK);
+      const openK = clamp01(opts.openK);
+      const arrowOp = clamp01(opts.arrowOp);
 
-    if (open) {
+      if (backdropRef.current) {
+        const blurPx = 14 * bg;
+        const aInner = 0.34 * bg;
+        const aOuter = 0.56 * bg;
+        backdropRef.current.style.background =
+          bg > 0.001
+            ? `radial-gradient(90% 80% at 50% 45%, rgba(18, 46, 54, ${aInner.toFixed(3)}), rgba(10, 30, 36, ${aOuter.toFixed(3)}))`
+            : 'none';
+        const bf = blurPx > 0.05 ? `blur(${blurPx.toFixed(2)}px) saturate(${(1 + 0.06 * bg).toFixed(3)})` : 'none';
+        backdropRef.current.style.backdropFilter = bf;
+        (backdropRef.current.style as CSSStyleDeclaration & { webkitBackdropFilter?: string }).webkitBackdropFilter = bf;
+      }
+      onBackdropProgressRef.current?.(bg);
+
+      if (perspectiveRef.current) {
+        // Keep perspective wrapper completely free of opacity stacking contexts during the entire 3D swing
+        perspectiveRef.current.style.opacity = entry < 0.999 ? entry.toFixed(3) : '';
+      }
+      if (bookRef.current) {
+        const txPct = -25 * (1 - bookK);
+        const tyPx = 14 * (1 - entry);
+        const scale = 0.91 + 0.04 * entry + 0.05 * bookK;
+        bookRef.current.style.transform =
+          tyPx > 0.02
+            ? `translateX(${txPct.toFixed(3)}%) translateY(${tyPx.toFixed(2)}px) scale(${scale.toFixed(4)})`
+            : `translateX(${txPct.toFixed(3)}%) scale(${scale.toFixed(4)})`;
+      }
+      if (coverRef.current) {
+        const coverDeg = -180 * openK;
+        // Lift gently off Z=0 only mid-swing; exact Z=0 at 0deg and -180deg ensures 0.000px perspective jump on handoff
+        const liftZ = Math.sin(openK * Math.PI) * 3;
+        coverRef.current.style.transform =
+          liftZ > 0.01
+            ? `translateZ(${liftZ.toFixed(2)}px) rotateY(${coverDeg.toFixed(2)}deg)`
+            : `rotateY(${coverDeg.toFixed(2)}deg)`;
+        coverRef.current.style.visibility = opts.coverVisible ? 'visible' : 'hidden';
+        coverRef.current.style.zIndex = opts.coverVisible ? '45' : '5';
+      }
+      if (shellLeftRef.current) {
+        shellLeftRef.current.style.opacity = opts.shellLeftVisible ? '1' : '0';
+        shellLeftRef.current.style.boxShadow = opts.shellLeftShadow ? '' : 'none';
+      }
+      if (halfLeftRef.current) {
+        halfLeftRef.current.style.opacity = opts.halfLeftVisible ? '1' : '0';
+        halfLeftRef.current.style.pointerEvents = opts.halfLeftVisible ? 'auto' : 'none';
+      }
+      if (arrowLeftRef.current) {
+        arrowLeftRef.current.style.opacity = arrowOp.toFixed(3);
+      }
+      if (arrowRightRef.current) {
+        arrowRightRef.current.style.opacity = arrowOp.toFixed(3);
+      }
+    },
+    [],
+  );
+
+  // Clean up active curl timer & notify parent whenever HelpBook unmounts
+  useLayoutEffect(() => {
+    if (phase === 'unmounted') {
+      cancelAnimationFrame(coverRafRef.current);
+      cancelAnimationFrame(handoffRafRef.current);
       cancelAnimationFrame(turnRafRef.current);
       turnAnimRef.current = null;
-      setActiveTurn(null);
-      setFlipped(0);
-      flippedRef.current = 0;
-      setStage('closed');
-      // Hold closed leather volume visibly for a beat so the cover-opening motion reads unmistakably
-      openTimer.current = window.setTimeout(() => {
-        setStage('open');
-      }, OPEN_HOLD_MS);
+      animStateRef.current = { entry: 0, openK: 0, bg: 0, arrow: 0 };
+      if (wasMountedRef.current) {
+        wasMountedRef.current = false;
+        onBackdropProgressRef.current?.(0);
+        onExitedRef.current?.();
+      }
+      return;
+    }
+
+    wasMountedRef.current = true;
+    cancelAnimationFrame(coverRafRef.current);
+    cancelAnimationFrame(handoffRafRef.current);
+
+    if (phase === 'opening') {
+      cancelAnimationFrame(turnRafRef.current);
+      turnAnimRef.current = null;
+
+      const startBg = animStateRef.current.bg;
+      const startEntry = animStateRef.current.entry;
+      const startOpenK = animStateRef.current.openK;
+      const entryDur = startEntry > 0.98 ? 0 : OPEN_ENTRY_DURATION * (1 - startEntry);
+      const swingDur = Math.max(120, OPEN_SWING_DURATION * (1 - startOpenK));
+      const totalDur = entryDur + swingDur;
+
+      // Paint initial frame synchronously before browser paint (0 blank frames)
+      applyCoverFrame({
+        bg: startBg,
+        entry: startEntry,
+        bookK: startOpenK,
+        openK: startOpenK,
+        arrowOp: 0,
+        coverVisible: true,
+        shellLeftVisible: false,
+        shellLeftShadow: true,
+        halfLeftVisible: false,
+      });
+
+      const start = performance.now();
+      const tick = (now: number) => {
+        const elapsed = Math.max(0, now - start);
+        const bg = startBg + (1 - startBg) * easeStd(elapsed / OPEN_BG_DURATION);
+        const entry = entryDur <= 0 ? 1 : startEntry + (1 - startEntry) * easeStd(elapsed / entryDur);
+        const swingRaw = clamp01((elapsed - entryDur) / swingDur);
+        const openK = startOpenK + (1 - startOpenK) * easeOpen(swingRaw);
+        const arrowOp = easeStd((elapsed - (totalDur - 160)) / 160);
+        animStateRef.current = { entry, openK, bg, arrow: arrowOp };
+
+        if (elapsed >= totalDur) {
+          animStateRef.current = { entry: 1, openK: 1, bg: 1, arrow: 1 };
+          // Double-buffered handoff Frame N: reveal pixel-identical static left half underneath opaque cover first
+          applyCoverFrame({
+            bg: 1,
+            entry: 1,
+            bookK: 1,
+            openK: 1,
+            arrowOp: 1,
+            coverVisible: true,
+            shellLeftVisible: true,
+            shellLeftShadow: false,
+            halfLeftVisible: true,
+          });
+          // Handoff Frame N+1: lower cover & restore single drop-shadow cleanly once static left layer is composited
+          handoffRafRef.current = requestAnimationFrame(() => {
+            applyCoverFrame({
+              bg: 1,
+              entry: 1,
+              bookK: 1,
+              openK: 1,
+              arrowOp: 1,
+              coverVisible: false,
+              shellLeftVisible: true,
+              shellLeftShadow: true,
+              halfLeftVisible: true,
+            });
+            setPhase('open');
+          });
+          return;
+        }
+
+        applyCoverFrame({
+          bg,
+          entry,
+          bookK: openK,
+          openK,
+          arrowOp,
+          coverVisible: true,
+          shellLeftVisible: false,
+          shellLeftShadow: true,
+          halfLeftVisible: false,
+        });
+        coverRafRef.current = requestAnimationFrame(tick);
+      };
+      coverRafRef.current = requestAnimationFrame(tick);
       return () => {
-        window.clearTimeout(openTimer.current);
+        cancelAnimationFrame(coverRafRef.current);
+        cancelAnimationFrame(handoffRafRef.current);
       };
     }
 
-    if (stageRef.current === 'unmounted') return;
-
-    // Commit any in-flight page curl cleanly before folding shut
-    cancelAnimationFrame(turnRafRef.current);
-    if (turnAnimRef.current) {
-      const doneFlipped = turnAnimRef.current.nextFlipped;
-      turnAnimRef.current = null;
-      setActiveTurn(null);
-      setFlipped(doneFlipped);
-      flippedRef.current = doneFlipped;
+    if (phase === 'open') {
+      animStateRef.current = { entry: 1, openK: 1, bg: 1, arrow: 1 };
+      applyCoverFrame({
+        bg: 1,
+        entry: 1,
+        bookK: 1,
+        openK: 1,
+        arrowOp: 1,
+        coverVisible: false,
+        shellLeftVisible: true,
+        shellLeftShadow: true,
+        halfLeftVisible: true,
+      });
+      return;
     }
 
-    setStage('closing');
-    closeTimer.current = window.setTimeout(() => {
-      setStage('unmounted');
-    }, CLOSE_UNMOUNT_MS);
+    if (phase === 'closing') {
+      cancelAnimationFrame(turnRafRef.current);
+      turnAnimRef.current = null;
 
-    return () => window.clearTimeout(closeTimer.current);
-  }, [open]);
+      const fromEntry = animStateRef.current.entry;
+      const fromOpenK = animStateRef.current.openK;
+      const fromBg = animStateRef.current.bg;
+      const fromArrow = animStateRef.current.arrow;
+      const coverDur = fromOpenK > 0.01 ? Math.max(120, CLOSE_COVER_DURATION * fromOpenK) : 0;
+      const bookDur = fromOpenK > 0.01 ? Math.max(120, CLOSE_BOOK_DURATION * fromOpenK) : 0;
+      const totalDur = coverDur + CLOSE_FADE_DURATION;
+      const wasFullyOpen = fromOpenK >= 0.999;
+
+      // Double-buffered handoff Frame 0: raise pixel-identical cover ON TOP of static left half (0 pixels change)
+      applyCoverFrame({
+        bg: fromBg,
+        entry: fromEntry,
+        bookK: fromOpenK,
+        openK: fromOpenK,
+        arrowOp: fromArrow,
+        coverVisible: true,
+        shellLeftVisible: wasFullyOpen,
+        shellLeftShadow: false,
+        halfLeftVisible: wasFullyOpen,
+      });
+
+      const start = performance.now();
+      const tick = (now: number) => {
+        const elapsed = Math.max(16, now - start);
+        const kCover = coverDur <= 0 ? 1 : easeClose(elapsed / coverDur);
+        const kBook = bookDur <= 0 ? 1 : easeClose(elapsed / bookDur);
+        const curOpenK = fromOpenK * (1 - kCover);
+        const curBookK = fromOpenK * (1 - kBook);
+        const arrowOp = fromArrow * (1 - easeStd(elapsed / 130));
+        const fadeK = elapsed > coverDur ? easeStd((elapsed - coverDur) / CLOSE_FADE_DURATION) : 0;
+        const entry = fromEntry * (1 - fadeK);
+        const bg = fromBg * (1 - fadeK);
+        animStateRef.current = { entry, openK: curOpenK, bg, arrow: arrowOp };
+
+        if (elapsed >= totalDur) {
+          animStateRef.current = { entry: 0, openK: 0, bg: 0, arrow: 0 };
+          applyCoverFrame({
+            bg: 0,
+            entry: 0,
+            bookK: 0,
+            openK: 0,
+            arrowOp: 0,
+            coverVisible: true,
+            shellLeftVisible: false,
+            shellLeftShadow: true,
+            halfLeftVisible: false,
+          });
+          setPhase('unmounted');
+          return;
+        }
+
+        // Frame 1+: cover is now composited & lifting; hide static left half seamlessly underneath
+        applyCoverFrame({
+          bg,
+          entry,
+          bookK: curBookK,
+          openK: curOpenK,
+          arrowOp,
+          coverVisible: true,
+          shellLeftVisible: false,
+          shellLeftShadow: true,
+          halfLeftVisible: false,
+        });
+        coverRafRef.current = requestAnimationFrame(tick);
+      };
+      coverRafRef.current = requestAnimationFrame(tick);
+      return () => {
+        cancelAnimationFrame(coverRafRef.current);
+        cancelAnimationFrame(handoffRafRef.current);
+      };
+    }
+  }, [phase, applyCoverFrame]);
 
   const sheets = useMemo<SheetDef[]>(
     () => [
@@ -253,17 +569,19 @@ export function HelpBook({ open, onClose }: HelpBookProps) {
     }
 
     if (curlBackWrapRef.current) {
-      const dropAlpha = (st.curlIntensity * 0.36).toFixed(3);
+      const k = st.curlIntensity;
+      const dx = (dir === 1 ? -12 : 12) * k;
+      const dy = 14 * k;
+      const blur = 2 + 18 * k;
+      const dropAlpha = (k * 0.36).toFixed(3);
       curlBackWrapRef.current.style.filter =
-        st.curlIntensity > 0.01
-          ? `drop-shadow(${dir === 1 ? -12 : 12}px 14px 20px rgba(38, 24, 10, ${dropAlpha}))`
-          : 'none';
+        `drop-shadow(${dx.toFixed(2)}px ${dy.toFixed(2)}px ${blur.toFixed(2)}px rgba(38, 24, 10, ${dropAlpha}))`;
     }
 
     if (curlCreaseRef.current) {
       const bandW = 54 + st.curlIntensity * 82;
       curlCreaseRef.current.style.width = `${bandW.toFixed(1)}px`;
-      curlCreaseRef.current.style.opacity = st.curlIntensity.toFixed(3);
+      curlCreaseRef.current.style.opacity = Math.pow(st.curlIntensity, 1.45).toFixed(3);
       // .curl-crease-band has top:-120% & height:240% so its 50% center is already at y=0
       curlCreaseRef.current.style.transform =
         `translate3d(${st.creaseLocalX.toFixed(2)}px, ${st.creaseLocalY.toFixed(2)}px, 0) ` +
@@ -278,18 +596,23 @@ export function HelpBook({ open, onClose }: HelpBookProps) {
         `translate3d(${st.foldMidX.toFixed(2)}px, ${st.foldMidY.toFixed(2)}px, 0) ` +
         `rotate(${st.foldNormalDeg.toFixed(2)}deg)`;
     }
+
+    if (curlLandingPeelRef.current) {
+      const t = Math.max(0, Math.min(1, (st.progress - 0.72) / 0.24));
+      curlLandingPeelRef.current.style.opacity = (t * t * (3 - 2 * t)).toFixed(3);
+    }
   }, []);
 
   // Synchronously position the freshly mounted curl DOM before first paint (zero 1-frame flash)
   useLayoutEffect(() => {
     if (activeTurn) {
-      applyCurlPose(0.004, activeTurn.dir);
+      applyCurlPose(0.024, activeTurn.dir);
     }
   }, [activeTurn, applyCurlPose]);
 
   const flip = useCallback(
     (dir: 1 | -1) => {
-      if (stageRef.current !== 'open') return;
+      if (phaseRef.current !== 'open') return;
       let baseFlipped = flippedRef.current;
 
       // Responsive rapid flipping once current curl is past 58%
@@ -339,23 +662,30 @@ export function HelpBook({ open, onClose }: HelpBookProps) {
 
   useEffect(() => {
     return () => {
-      window.clearTimeout(openTimer.current);
-      window.clearTimeout(closeTimer.current);
+      cancelAnimationFrame(coverRafRef.current);
+      cancelAnimationFrame(handoffRafRef.current);
       cancelAnimationFrame(turnRafRef.current);
     };
   }, []);
 
   useEffect(() => {
-    if (stage !== 'open') return;
+    if (phase !== 'open') return;
     const onKey = (e: KeyboardEvent) => {
       if (e.code === 'KeyA' || e.code === 'ArrowLeft') flip(-1);
       else if (e.code === 'KeyD' || e.code === 'ArrowRight') flip(1);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [stage, flip]);
+  }, [phase, flip]);
 
-  if (stage === 'unmounted') return null;
+  useLayoutEffect(() => {
+    if (phase === 'open') {
+      if (arrowLeftRef.current) arrowLeftRef.current.style.opacity = '1';
+      if (arrowRightRef.current) arrowRightRef.current.style.opacity = '1';
+    }
+  }, [phase, flipped, activeTurn]);
+
+  if (phase === 'unmounted') return null;
 
   // Static left & right pages visible underneath the curling sheet
   const leftSheetIdx = activeTurn
@@ -369,16 +699,23 @@ export function HelpBook({ open, onClose }: HelpBookProps) {
       : flipped
     : flipped;
 
-  const isOpen = stage === 'open';
-  const canPrev = isOpen && (activeTurn ? activeTurn.nextFlipped > 0 : flipped > 0);
-  const canNext = isOpen && (activeTurn ? activeTurn.nextFlipped < totalSheets : flipped < totalSheets);
+  const isOpen = phase === 'open';
+  const showPrevArrow = activeTurn ? activeTurn.nextFlipped > 0 : flipped > 0;
+  const showNextArrow = activeTurn ? activeTurn.nextFlipped < totalSheets : flipped < totalSheets;
 
-  // Inner face of the hinged leather cover always matches the exact active left spread
+  // Inner face of the hinged leather hardcover matches .book-half.left pixel-for-pixel (single spine shadow, same corner peel)
   const coverInnerContent =
     flipped > 0 ? (
-      <div className="book-leaf-static back">{sheets[flipped - 1].back}</div>
+      <div className="book-leaf-static back">
+        {sheets[flipped - 1].back}
+        <span className="book-corner-peel left landing-peel" aria-hidden>
+          <span className="peel-fold" />
+        </span>
+      </div>
     ) : (
-      <TitleBoardContent />
+      <div className="book-board-face left">
+        <TitleBoardContent />
+      </div>
     );
 
   // Content on the curling sheet's Front (peeling away) and Back (curling over onto opposite side)
@@ -395,36 +732,37 @@ export function HelpBook({ open, onClose }: HelpBookProps) {
 
   return (
     <div
-      className={`book-overlay stage-${stage}`}
+      ref={overlayRef}
+      className={`book-overlay phase-${phase}`}
       role="dialog"
       aria-label="旅人手册"
-      data-stage={stage}
+      data-stage={phase}
       data-spread={flipped}
       onPointerDown={(e) => {
         if (e.target === e.currentTarget && isOpen) onClose();
       }}
     >
-      <div className="book-perspective">
-        <div ref={bookRef} className={`book book-v2 stage-${stage}`}>
+      <div ref={backdropRef} className="book-backdrop" aria-hidden />
+      <div ref={perspectiveRef} className="book-perspective">
+        <div ref={bookRef} className={`book book-v2 phase-${phase}`}>
           {/* Left & right hard leather boards + page block stacks */}
-          <div className="book-shell-left" aria-hidden />
+          <div ref={shellLeftRef} className="book-shell-left" aria-hidden />
           <div className="book-shell-right" aria-hidden />
 
           {/* Left static half: inside front title board (spread 0) or turned sheet back pages */}
-          <div className="book-half left">
+          <div ref={halfLeftRef} className="book-half left">
             {leftSheetIdx >= 0 ? (
               <div className="book-leaf-static back">
                 {sheets[leftSheetIdx].back}
-                {canPrev && !activeTurn && (
-                  <button
-                    className="book-corner-peel left ctl"
-                    onClick={() => flip(-1)}
-                    aria-label="翻回上一页"
-                    title="点击卷页翻回上一页"
-                  >
-                    <span className="peel-fold" />
-                  </button>
-                )}
+                <button
+                  className={`book-corner-peel left ctl ${!isOpen || activeTurn ? 'turning' : ''}`}
+                  onClick={() => flip(-1)}
+                  tabIndex={!isOpen || activeTurn ? -1 : 0}
+                  aria-label="翻回上一页"
+                  title="点击卷页翻回上一页"
+                >
+                  <span className="peel-fold" />
+                </button>
               </div>
             ) : (
               <div className="book-board-face left">
@@ -441,16 +779,15 @@ export function HelpBook({ open, onClose }: HelpBookProps) {
                 <button className="book-cross ctl" onClick={onClose} aria-label="关闭手册">
                   <IconClose size={20} />
                 </button>
-                {canNext && !activeTurn && (
-                  <button
-                    className="book-corner-peel right ctl"
-                    onClick={() => flip(1)}
-                    aria-label="翻到下一页"
-                    title="点击卷页翻到下一页"
-                  >
-                    <span className="peel-fold" />
-                  </button>
-                )}
+                <button
+                  className={`book-corner-peel right ctl ${!isOpen || activeTurn ? 'turning' : ''}`}
+                  onClick={() => flip(1)}
+                  tabIndex={!isOpen || activeTurn ? -1 : 0}
+                  aria-label="翻到下一页"
+                  title="点击卷页翻到下一页"
+                >
+                  <span className="peel-fold" />
+                </button>
               </div>
             ) : (
               <div className="book-board-face right">
@@ -466,11 +803,8 @@ export function HelpBook({ open, onClose }: HelpBookProps) {
             )}
           </div>
 
-          {/* Center stitched spine valley shading */}
-          <div className="book-spine-crease" aria-hidden />
-
-          {/* Hinged walnut-leather front cover (smooth GPU CSS open & reverse close) */}
-          <div className="book-front-cover" aria-hidden>
+          {/* Hinged walnut-leather front hardcover: ONE solid board (outer leather + inner leather & endpaper) */}
+          <div ref={coverRef} className="book-front-cover" aria-hidden>
             <div className="cover-outer">
               <div className="cover-spine-band" />
               <div className="cover-outer-frame">
@@ -492,7 +826,9 @@ export function HelpBook({ open, onClose }: HelpBookProps) {
               </div>
             </div>
 
-            <div className="cover-inner">{coverInnerContent}</div>
+            <div className="cover-inner">
+              <div className="cover-inner-page">{coverInnerContent}</div>
+            </div>
           </div>
 
           {/* Continuous diagonal curled-edge page turn ("卷边翻页") */}
@@ -531,6 +867,14 @@ export function HelpBook({ open, onClose }: HelpBookProps) {
                         <IconClose size={20} />
                       </span>
                     )}
+                    <span
+                      ref={curlLandingPeelRef}
+                      className={`book-corner-peel landing-peel ${activeTurn.dir === 1 ? 'left' : 'right'}`}
+                      style={{ opacity: 0 }}
+                      aria-hidden
+                    >
+                      <span className="peel-fold" />
+                    </span>
                   </div>
                   <div ref={curlCreaseRef} className="curl-crease-band" />
                 </div>
@@ -538,16 +882,26 @@ export function HelpBook({ open, onClose }: HelpBookProps) {
             </div>
           )}
 
-          {/* Side navigation arrows */}
-          {canPrev && (
-            <button className="book-arrow left ctl" onClick={() => flip(-1)} aria-label="上一页">
+          {/* Side navigation arrows (opacity driven smoothly via rAF so they never pop on/off) */}
+          {showPrevArrow && (
+            <button
+              ref={arrowLeftRef}
+              className="book-arrow left ctl"
+              onClick={() => flip(-1)}
+              aria-label="上一页"
+            >
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M14.5 5 8 12l6.5 7" />
               </svg>
             </button>
           )}
-          {canNext && (
-            <button className="book-arrow right ctl" onClick={() => flip(1)} aria-label="下一页">
+          {showNextArrow && (
+            <button
+              ref={arrowRightRef}
+              className="book-arrow right ctl"
+              onClick={() => flip(1)}
+              aria-label="下一页"
+            >
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M9.5 5 16 12l-6.5 7" />
               </svg>

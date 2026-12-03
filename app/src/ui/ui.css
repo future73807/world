@@ -503,6 +503,13 @@ button {
   z-index: 6;
   top: 24px;
   right: 28px;
+  color: #000000;
+  filter: drop-shadow(0 1px 4px rgba(255, 255, 255, 0.72));
+}
+
+.map-close:hover {
+  color: #000000;
+  filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.34));
 }
 
 .text-btn {
@@ -2512,11 +2519,11 @@ button {
   height: 44px;
   padding: 0 20px 0 17px;
   border-radius: var(--r-pill);
-  border: 1px solid rgba(24, 70, 80, 0.2);
+  border: 1px solid rgba(0, 0, 0, 0.2);
   background: rgba(255, 255, 255, 0.42);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  color: var(--ink-strong);
+  color: #000000;
   font-family: inherit;
   font-size: 15px;
   font-weight: 600;
@@ -2529,7 +2536,8 @@ button {
 .map-create-btn:hover {
   transform: translateY(-1px);
   background: rgba(255, 255, 255, 0.68);
-  border-color: rgba(24, 70, 80, 0.34);
+  border-color: rgba(0, 0, 0, 0.34);
+  color: #000000;
   box-shadow: 0 6px 20px rgba(16, 56, 68, 0.16);
 }
 
@@ -2540,7 +2548,7 @@ button {
 .map-create-btn.active {
   background: #ffffff;
   border-color: rgba(255, 255, 255, 0.98);
-  color: #0e242c;
+  color: #000000;
   font-weight: 700;
   box-shadow: 0 8px 24px rgba(16, 56, 68, 0.24), inset 0 1px 0 #ffffff;
 }
@@ -2548,6 +2556,7 @@ button {
 .map-create-btn.active:hover {
   background: #ffffff;
   border-color: #ffffff;
+  color: #000000;
   box-shadow: 0 10px 28px rgba(16, 56, 68, 0.28);
 }
 
@@ -2561,51 +2570,46 @@ button {
 }
 
 /* =====================================================================
-   HelpBook — Smooth v3 CSS Cover Open/Close & Diagonal Page Curl (卷边翻页)
+   HelpBook — 2026-11-29 Physical Cover Open/Close (rAF-driven) & Diagonal Page Curl
    ===================================================================== */
-
-@keyframes bookOverlayIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
 
 .book-overlay {
   opacity: 1;
-  animation: bookOverlayIn 160ms ease-out both;
-  transition: opacity 200ms ease-in;
+  background: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
-.book-overlay.stage-closing {
-  opacity: 0;
+.book-overlay.phase-closing {
   pointer-events: none;
-  transition: opacity 200ms ease-in 560ms;
+}
+
+/* Dedicated optical backdrop layer: animates scrim tint + blur radius continuously via rAF (zero opacity/blur pop) */
+.book-backdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  will-change: backdrop-filter;
 }
 
 .book-perspective {
-  perspective: 2600px;
+  position: relative;
+  z-index: 1;
   display: grid;
   place-items: center;
 }
 
 .book-v2 {
   transform-style: preserve-3d;
-  /* Perspective is owned exclusively by .book-perspective so preserve-3d is never flattened */
-  perspective: none;
+  /* Direct perspective on .book-v2 gives .book-front-cover true 3D trapezoidal swing around the center spine */
+  perspective: 2200px;
+  perspective-origin: 50% 50%;
   animation: none;
   /* Override legacy .book filter:drop-shadow which flattens preserve-3d in Chromium */
   filter: none;
-  transform: translate3d(-25%, 10px, 0) scale(0.94);
-  transition: transform 820ms cubic-bezier(0.34, 0.06, 0.22, 1);
+  transform: translateX(-25%) scale(0.95);
   will-change: transform;
-}
-
-.book-v2.stage-open {
-  transform: translate3d(0, 0, 0) scale(1);
-}
-
-.book-v2.stage-closing {
-  transform: translate3d(-25%, 10px, 0) scale(0.94);
-  transition: transform 640ms cubic-bezier(0.32, 0.08, 0.24, 1);
 }
 
 /* Disable legacy full-width book boards on book-v2 so each half has its own physical leather shell */
@@ -2625,7 +2629,7 @@ button {
     inset 0 2px 0 rgba(255, 240, 205, 0.24),
     inset 0 -3px 8px rgba(0, 0, 0, 0.42),
     0 24px 48px rgba(18, 12, 6, 0.34);
-  transform: translateZ(-2px);
+  /* Coplanar Z=0 with .book-half and .cover-inner at rest so handoff has 0.000px perspective scale shift */
   pointer-events: none;
   z-index: 0;
 }
@@ -2651,16 +2655,6 @@ button {
   left: -15px;
   border-radius: 16px 4px 4px 16px;
   opacity: 0;
-  transition: opacity 160ms ease 640ms;
-}
-
-.book-v2.stage-open .book-shell-left {
-  opacity: 1;
-}
-
-.book-v2.stage-closing .book-shell-left {
-  opacity: 0;
-  transition: opacity 0s linear 0s;
 }
 
 .book-shell-left::after {
@@ -2681,7 +2675,6 @@ button {
   bottom: 0;
   width: 50%;
   overflow: hidden;
-  transform: translateZ(0px);
   z-index: 4;
 }
 
@@ -2691,18 +2684,6 @@ button {
   opacity: 0;
   pointer-events: none;
   z-index: 8;
-  transition: opacity 140ms ease 680ms;
-}
-
-.book-v2.stage-open .book-half.left {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.book-v2.stage-closing .book-half.left {
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0s linear 0s;
 }
 
 .book-half.right {
@@ -2711,7 +2692,7 @@ button {
   z-index: 4;
 }
 
-/* Hinged walnut-leather front cover (smooth GPU CSS transition: 0deg closed -> -180deg open) */
+/* Hinged front leather cover: ONE solid hardcover board carrying outer embossed leather AND full inner leather board + page */
 .book-front-cover {
   position: absolute;
   top: 0;
@@ -2720,37 +2701,22 @@ button {
   width: 50%;
   transform-origin: left center;
   transform-style: preserve-3d;
-  transform: rotateY(0deg) translateZ(2px);
-  visibility: visible;
-  transition: transform 820ms cubic-bezier(0.34, 0.06, 0.22, 1), visibility 0s linear 0s;
+  transform: rotateY(0deg);
   will-change: transform;
   z-index: 45;
   pointer-events: none;
 }
 
-.book-v2.stage-open .book-front-cover {
-  transform: rotateY(-180deg) translateZ(2px);
-  visibility: hidden;
-  transition: transform 820ms cubic-bezier(0.34, 0.06, 0.22, 1), visibility 0s linear 820ms;
-}
-
-.book-v2.stage-closing .book-front-cover {
-  transform: rotateY(0deg) translateZ(2px);
-  visibility: visible;
-  transition: transform 640ms cubic-bezier(0.32, 0.08, 0.24, 1), visibility 0s linear 0s;
-}
-
 .cover-outer,
 .cover-inner {
   position: absolute;
-  inset: 0;
+  inset: -15px -15px -15px 0;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   overflow: hidden;
 }
 
 .cover-outer {
-  inset: -14px -14px -14px 0;
   border-radius: 4px 16px 16px 4px;
   background:
     radial-gradient(110% 85% at 28% 22%, rgba(255, 232, 186, 0.14), rgba(0, 0, 0, 0) 60%),
@@ -2825,11 +2791,78 @@ button {
   color: rgba(236, 214, 164, 0.62);
 }
 
+/* Inner face of the hinged front hardcover board: pixel-identical to .book-shell-left + .book-half.left at -180deg */
 .cover-inner {
   transform: rotateY(180deg);
+  border-radius: 16px 4px 4px 16px;
+  background: linear-gradient(150deg, #8f7a55 0%, #6d5b41 46%, #4b3e2c 100%);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 240, 205, 0.24),
+    inset 0 -3px 8px rgba(0, 0, 0, 0.42),
+    0 24px 48px rgba(18, 12, 6, 0.34);
+}
+
+.cover-inner::before {
+  content: "";
+  position: absolute;
+  top: 7px;
+  bottom: 7px;
+  left: 7px;
+  right: 0;
+  border-radius: 9px 2px 2px 9px;
+  background: repeating-linear-gradient(180deg, #f2e9d5 0 1.5px, #dccfb2 1.5px 2.6px);
+  box-shadow: inset 0 0 0 1px rgba(140, 118, 82, 0.28);
+  pointer-events: none;
+}
+
+.cover-inner-page {
+  position: absolute;
+  top: 15px;
+  bottom: 15px;
+  left: 15px;
+  right: 0;
   border-radius: 10px 2px 2px 10px;
-  background: linear-gradient(180deg, #f6efe2, #ece2d0);
-  box-shadow: inset -24px 0 32px -20px rgba(66, 48, 22, 0.56);
+  overflow: hidden;
+}
+
+.book-board-face.left::after,
+.book-leaf-static.back::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 16px;
+  pointer-events: none;
+  z-index: 5;
+  background: linear-gradient(
+    90deg,
+    rgba(60, 44, 20, 0) 0%,
+    rgba(60, 44, 20, 0.08) 38%,
+    rgba(60, 44, 20, 0.24) 84%,
+    rgba(52, 36, 16, 0.34) 95%,
+    rgba(255, 248, 232, 0.26) 100%
+  );
+}
+
+.book-board-face.right::after,
+.book-leaf-static.front::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 16px;
+  pointer-events: none;
+  z-index: 5;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 248, 232, 0.26) 0%,
+    rgba(52, 36, 16, 0.32) 6%,
+    rgba(60, 44, 20, 0.22) 18%,
+    rgba(60, 44, 20, 0.08) 62%,
+    rgba(60, 44, 20, 0) 100%
+  );
 }
 
 .book-board-face {
@@ -2936,18 +2969,16 @@ button {
   transform: translateY(-50%) translateZ(18px);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 220ms ease 560ms, background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+  transition: background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
 
-.book-v2.stage-open .book-arrow {
-  opacity: 1;
+.book-v2.phase-open .book-arrow {
   pointer-events: auto;
 }
 
-.book-v2.stage-closing .book-arrow {
-  opacity: 0;
+.book-v2.phase-opening .book-arrow,
+.book-v2.phase-closing .book-arrow {
   pointer-events: none;
-  transition: opacity 120ms ease 0s;
 }
 
 /* Interactive corner peel hover affordance */
@@ -2999,15 +3030,21 @@ button {
   box-shadow: -6px -6px 18px rgba(64, 46, 20, 0.26);
 }
 
+.book-corner-peel.turning,
+.book-corner-peel.landing-peel {
+  pointer-events: none;
+}
+
 /* Continuous diagonal curled-edge page turn ("卷边翻页") — zero strip slicing.
-   No stacking context on .curl-stage so .book-spine-crease (z-index:20) stays continuously
-   visible between the flat origin page (.curl-front, z-index:14) and the lifted flap (.curl-back-wrap, z-index:32). */
+   Bound-edge spine shading lives on every page itself (.book-leaf-static::after), so
+   the center crease shadow never disappears behind the lifted flap or pops back at rest. */
 .curl-stage {
   position: absolute;
   inset: 0;
   overflow: visible;
   pointer-events: none;
-  transform-style: preserve-3d;
+  transform: translateZ(3px);
+  z-index: 25;
 }
 
 .curl-under-clip {
@@ -3015,7 +3052,6 @@ button {
   inset: 0;
   overflow: hidden;
   pointer-events: none;
-  transform: translateZ(1px);
   z-index: 12;
 }
 
@@ -3050,7 +3086,6 @@ button {
   bottom: 0;
   width: 50%;
   overflow: hidden;
-  transform: translateZ(1px);
   z-index: 14;
   clip-path: polygon(0% 0%, 100% 0%, 100% 100%, 0% 100%);
   will-change: clip-path;
@@ -3071,7 +3106,6 @@ button {
   inset: 0;
   overflow: visible;
   pointer-events: none;
-  transform: translateZ(4px);
   z-index: 32;
   will-change: filter;
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { bakeFog, getPlayerArrowSprite, paintWorldMistPair } from '../lib/mapArt';
+import { getPlayerArrowSprite, paintWorldCloudFog } from '../lib/mapArt';
 import {
   clampMapCenter,
   computeInitialZoom,
@@ -52,8 +52,6 @@ interface Sheet {
 
 const BAKE_PX = 512;
 const BAKE_ROWS = 48;
-const MIST_WORLD_PX = 320;
-const MIST_DRIFT_MS = 64; // ~15Hz soft world-space cloud drift when idle; ZERO raster work during drag
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -76,18 +74,6 @@ export function WorldMap({
     height: 0,
   });
 
-  const fogRef = useRef<{ version: number; canvas: HTMLCanvasElement } | null>(null);
-  const mistCacheRef = useRef<{
-    masked: HTMLCanvasElement | null;
-    tile: HTMLCanvasElement | null;
-    fVer: number;
-    lastTime: number;
-  }>({
-    masked: null,
-    tile: null,
-    fVer: -1,
-    lastTime: 0,
-  });
   const sheetRef = useRef<Sheet | null>(null);
   const baseRef = useRef<Sheet | null>(null);
   const oceanColorRef = useRef<{ src: HTMLCanvasElement | null; color: string }>({
@@ -313,53 +299,11 @@ export function WorldMap({
           }
         }
 
-        // 2. Full-viewport seamless world-space coastal mist (GPU drawImage blits — ZERO raster work during drag!)
+        // 2. Full-viewport natural cloud-dissolve fog (GPU layered Perlin cloud dissolve — zero cutout hole!)
         if (fg) {
-          if (!fogRef.current || fogRef.current.version !== fVer) {
-            fogRef.current = { version: fVer, canvas: bakeFog(fg) };
-          }
-          const f = fogRef.current.canvas;
-          const fSpan = (f as HTMLCanvasElement & { worldSpan?: number }).worldSpan ?? fSp;
-          const mc = mistCacheRef.current;
-          const isInteracting = !!(gesture.current || pinch.current);
-          const needsRefresh =
-            !mc.masked ||
-            !mc.tile ||
-            mc.fVer !== fVer ||
-            (!isInteracting && now - mc.lastTime >= MIST_DRIFT_MS);
-
-          if (needsRefresh) {
-            const pair = paintWorldMistPair(f, tSec, MIST_WORLD_PX);
-            mc.masked = pair.masked;
-            mc.tile = pair.tile;
-            mc.fVer = fVer;
-            mc.lastTime = now;
-          }
-
-          const mx = toX(-fSpan * 0.5);
-          const my = toY(-fSpan * 0.5);
-          const mw = Math.max(1, fSpan * scale);
-          if (mc.masked && mc.tile) {
-            // Tile the mathematically seamless unmasked mist across ALL visible outer cells so mist covers 100% of screen
-            const ix0 = Math.floor(-mx / mw);
-            const ix1 = Math.floor((w - mx) / mw);
-            const iy0 = Math.floor(-my / mw);
-            const iy1 = Math.floor((h - my) / mw);
-            for (let iy = iy0; iy <= iy1; iy++) {
-              const y0 = Math.round(my + iy * mw);
-              const y1 = Math.round(my + (iy + 1) * mw);
-              const th = y1 - y0;
-              if (th <= 0) continue;
-              for (let ix = ix0; ix <= ix1; ix++) {
-                const x0 = Math.round(mx + ix * mw);
-                const x1 = Math.round(mx + (ix + 1) * mw);
-                const tw = x1 - x0;
-                if (tw <= 0) continue;
-                const src = ix === 0 && iy === 0 ? mc.masked : mc.tile;
-                ctx.drawImage(src, x0, y0, tw, th);
-              }
-            }
-          }
+          const fSpan = (fg as HTMLCanvasElement & { worldSpan?: number }).worldSpan ?? fSp;
+          const layer = paintWorldCloudFog(fg, fVer, fSpan, w, h, v.cx, v.cz, scale, tSec);
+          ctx.drawImage(layer, 0, 0, w, h);
         }
 
         // Hovered open-water creation reticle (ONLY shown when Create Mode is active)
