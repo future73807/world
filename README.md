@@ -107,7 +107,7 @@ npm start       # 由 server/index.mjs 同时托管前端静态资源与 /api、
 ├── terrain/                  # 出生岛地形 Blender 源工程
 │   ├── terrain.blend         # 出生岛地形可编辑工程
 │   └── blender/              # build_terrain.py（高度采样与分块 GLB 导出）
-└── docs/                     # 原始设计规范与分模块提示词文档
+└── docs/                     # 合并整理后的模块化设计提示词（00～08，含 MC 对比与 Phase 2 宇宙规划）
 ```
 
 ---
@@ -153,4 +153,4 @@ node server/mock-llm.mjs
 
 ## 设计文档
 
-详细设计规范与早期模块拆分文档保存在 [`docs/`](docs/) 目录下，入口见 [`docs/总体提示词.md`](docs/总体提示词.md) 与 [`docs/详细提示词/00_索引.md`](docs/详细提示词/00_索引.md)。
+合并整理后的模块化设计提示词保存在 [`docs/`](docs/) 目录下，总入口见 [`docs/00_总纲与路线图.md`](docs/00_总纲与路线图.md)（含 Phase 1 主世界与 Phase 2 宇宙规划），MC 地形与生物对比见 [`docs/07_MC对比与差距分析.md`](docs/07_MC对比与差距分析.md)，宇宙扩展完整规范见 [`docs/08_宇宙扩展规划与规范.md`](docs/08_宇宙扩展规划与规范.md)。

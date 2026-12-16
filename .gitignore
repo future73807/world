@@ -8,6 +8,8 @@ dist/
 
 # local server state: AI keys, logs, generated models, job data
 runtime/
+# optional project-embedded portable Blender CLI (downloaded via npm run blender:install)
+tools/blender/
 # Blender backup files and pipeline markers/logs
 *.blend1
 terrain/renders/_*
