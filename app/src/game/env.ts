@@ -189,34 +189,37 @@ export function buildFarIslets(seed: number): THREE.Group {
  */
 export function puffTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = c.height = 128;
+  c.width = c.height = 256;
   const g = c.getContext('2d')!;
-  // WHITE cumulus: luminous white body with only the faintest cool tint at the
-  // underside — the fog must read bright, never like a storm front
+  g.clearRect(0, 0, 256, 256);
+  // Layered soft organic cumulus puffs with broad gossamer alpha edges (zero harsh circle cutouts)
   const blobs: [number, number, number, number][] = [
-    [64, 74, 42, 1],
-    [42, 60, 30, 0.9],
-    [86, 58, 32, 0.9],
-    [64, 44, 30, 0.95],
-    [28, 80, 22, 0.8],
-    [100, 82, 24, 0.8],
-    [64, 92, 34, 0.85],
+    [128, 146, 86, 0.58],
+    [82, 132, 68, 0.52],
+    [174, 134, 70, 0.52],
+    [110, 102, 66, 0.56],
+    [152, 106, 62, 0.54],
+    [54, 158, 52, 0.44],
+    [202, 158, 52, 0.44],
+    [128, 174, 74, 0.48],
+    [128, 126, 78, 0.64],
   ];
   for (const [x, y, r, a] of blobs) {
-    const grad = g.createRadialGradient(x, y - r * 0.25, r * 0.1, x, y, r);
+    const grad = g.createRadialGradient(x, y - r * 0.18, r * 0.06, x, y, r);
     grad.addColorStop(0, `rgba(255,255,255,${a})`);
-    grad.addColorStop(0.6, `rgba(240,249,253,${a * 0.6})`);
+    grad.addColorStop(0.45, `rgba(248,252,255,${a * 0.62})`);
+    grad.addColorStop(0.78, `rgba(234,246,252,${a * 0.22})`);
     grad.addColorStop(1, 'rgba(222,240,248,0)');
     g.fillStyle = grad;
-    g.fillRect(0, 0, 128, 128);
+    g.fillRect(0, 0, 256, 256);
   }
-  // whisper of a cool base so the shape keeps some volume
-  const shade = g.createLinearGradient(0, 76, 0, 128);
-  shade.addColorStop(0, 'rgba(214, 236, 246, 0)');
-  shade.addColorStop(1, 'rgba(202, 228, 240, 0.4)');
+  // Subtle cool atmospheric shade along underside for painterly volume
+  const shade = g.createLinearGradient(0, 148, 0, 248);
+  shade.addColorStop(0, 'rgba(208, 228, 244, 0)');
+  shade.addColorStop(1, 'rgba(186, 214, 236, 0.34)');
   g.globalCompositeOperation = 'source-atop';
   g.fillStyle = shade;
-  g.fillRect(0, 0, 128, 128);
+  g.fillRect(0, 0, 256, 256);
   g.globalCompositeOperation = 'source-over';
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -286,6 +289,26 @@ export function setMistOpacity(group: THREE.Object3D, k: number) {
   group.traverse((o) => {
     const m = (o as THREE.Sprite).material as THREE.SpriteMaterial | undefined;
     if (m && typeof o.userData.op0 === 'number') m.opacity = o.userData.op0 * k;
+  });
+}
+
+const _mistTintCol = new THREE.Color();
+
+/** Gently tints mist puffs (both frontier and opening banks) and scales opacity at night so mist blends cleanly into the twilight/night horizon. */
+export function tintMistGroup(group: THREE.Object3D, hex: number, opacityScale = 1) {
+  const key = `${hex}|${Math.round(opacityScale * 100)}`;
+  if (group.userData._lastTintKey === key) return;
+  group.userData._lastTintKey = key;
+  _mistTintCol.setHex(hex);
+  group.traverse((o) => {
+    const m = (o as THREE.Sprite).material as THREE.SpriteMaterial | undefined;
+    if (!m) return;
+    if (typeof o.userData.op0 === 'number') {
+      m.color.copy(_mistTintCol);
+      m.opacity = o.userData.op0 * opacityScale;
+    } else if (typeof o.userData.op === 'number') {
+      m.color.copy(_mistTintCol);
+    }
   });
 }
 
