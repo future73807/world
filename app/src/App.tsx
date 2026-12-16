@@ -129,9 +129,13 @@ export default function App() {
     dayClock: '10:05',
     dayPhase: '晴昼',
     dayPaused: false,
+    regionName: '风息草甸',
+    weatherMode: 'auto' as 'auto' | 'clear' | 'rain' | 'snow' | 'storm' | 'mist',
+    weatherLabel: '晴朗',
+    insideCave: false,
   });
   const [fpsText, setFpsText] = useState('');
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ text: string; actionLabel?: string; onAction?: () => void } | null>(null);
   const [settings, setSettings] = useState<EngineSettings>(loadSettings);
   const [bootError, setBootError] = useState<string | null>(null);
   const [gen, setGen] = useState<GenState | null>(null);
@@ -196,6 +200,10 @@ export default function App() {
               dayClock: t.dayClock,
               dayPhase: t.dayPhase,
               dayPaused: t.dayPaused,
+              regionName: t.regionName,
+              weatherMode: t.weatherMode,
+              weatherLabel: t.weatherLabel,
+              insideCave: t.insideCave,
             });
           },
           onGenerate: (g) => {
@@ -340,7 +348,7 @@ export default function App() {
     gameRef.current?.setPausedRender(mode === 'map' || helpOverlay);
     if (inputRef.current) inputRef.current.suspendLook = frozen;
     if (frozen) inputRef.current?.releaseLock();
-    if (mode === 'generate' || aiModalOpen) {
+    if (mode === 'generate' || mode === 'settings' || aiModalOpen) {
       aiApi
         .status()
         .then(setAiStatus)
@@ -362,10 +370,27 @@ export default function App() {
     if (hudRef.current) hudRef.current.style.opacity = '';
   }, []);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast((t) => (t === msg ? null : t)), 5200);
+  const showToast = useCallback((msg: string, action?: { label: string; onClick: () => void }, durationMs = 5600) => {
+    const entry = { text: msg, actionLabel: action?.label, onAction: action?.onClick };
+    setToast(entry);
+    window.setTimeout(() => setToast((t) => (t === entry ? null : t)), durationMs);
   }, []);
+
+  useEffect(() => {
+    if (!booted) return;
+    let alive = true;
+    aiApi
+      .status()
+      .then((s) => {
+        if (!alive) return;
+        setAiStatus(s);
+        setAiChecked(true);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [booted]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -397,7 +422,12 @@ export default function App() {
           setPendingTile(null);
           setMode('generate');
         } else {
-          showToast('请将视角转向任意海域，或在海图（M）点击蓝色海域开拓');
+          const greeted = g.greetWildlife();
+          if (greeted) {
+            showToast(greeted);
+          } else {
+            showToast('请将视角转向任意海域开拓，或走近小动物/萤火虫轻声问候');
+          }
         }
       } else if (e.code === 'AltLeft' || e.code === 'AltRight') {
         e.preventDefault();
@@ -424,7 +454,28 @@ export default function App() {
       const ok = explicitTile ? await g.generateAt(explicitTile.x, explicitTile.z, wish) : await g.generate(wish);
       if (ok) {
         const res = g.gen.lastResult;
-        showToast(res?.name ? `「${res.name}」已在海面升起` : '新区域已经生成');
+        if (res?.name) {
+          const bits: string[] = [];
+          if (res.extent && res.extent > 1) bits.push(`${res.extent} 格分区`);
+          if (res.stamps) bits.push(`${res.stamps} 图章`);
+          if (res.refereeFixes) bits.push(`裁判修正 ${res.refereeFixes} 处`);
+          if (res.blenderUsed && res.models > 0) {
+            bits.push(`${res.realBlender ? 'Blender CLI' : '内置 Node 3D'} 建 ${res.models} 模`);
+          }
+          if (res.vlmFeedback) bits.push(`VLM：${res.vlmFeedback}`);
+          const visit = res.tile
+            ? {
+                label: '前往参观',
+                onClick: () => {
+                  g.teleportToTile(res.tile!.x, res.tile!.z);
+                  setToast(null);
+                },
+              }
+            : undefined;
+          showToast(`「${res.name}」已浮现${bits.length ? `（${bits.join(' · ')}）` : ''}`, visit, 12000);
+        } else {
+          showToast('新区域已经生成');
+        }
       } else if (g.gen.cancelled) {
         showToast('已取消开拓');
       } else {
@@ -540,6 +591,10 @@ export default function App() {
           setPendingTile(null);
           setMode('generate');
         }}
+        onGreetWildlife={() => {
+          const msg = gameRef.current?.greetWildlife();
+          if (msg) showToast(msg);
+        }}
         onDash={() => gameRef.current?.requestDash()}
         onJump={() => gameRef.current?.requestJump()}
         onDive={(v) => gameRef.current?.requestDive(v)}
@@ -590,6 +645,11 @@ export default function App() {
           onClose={() => setMode('playing')}
           onResetWorld={() => void handleResetWorld()}
           onOpenModels={() => setAiModalOpen(true)}
+          aiStatus={aiStatus}
+          onStatusUpdated={(s) => {
+            setAiStatus(s);
+            setAiChecked(true);
+          }}
           resetting={resetState.active}
           dayTime={pose.dayTime}
           dayClock={pose.dayClock}
@@ -623,7 +683,16 @@ export default function App() {
         />
       )}
 
-      {toast && <div className="gen-toast">{toast}</div>}
+      {toast && (
+        <div className="gen-toast">
+          <span>{toast.text}</span>
+          {toast.actionLabel && toast.onAction && (
+            <button className="gen-toast-btn ctl" onClick={toast.onAction}>
+              {toast.actionLabel}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

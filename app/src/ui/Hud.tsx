@@ -34,6 +34,7 @@ interface HudProps {
   onOpenHelp: () => void;
   onOpenSettings: () => void;
   onOpenGenerate: () => void;
+  onGreetWildlife?: () => void;
   /** stamina bar click: a short dash */
   onDash: () => void;
   /** on-screen jump (touch) */
@@ -50,7 +51,7 @@ interface HudProps {
  */
 export function Hud({
   minimapSource, exploredSource, fogVersion, px, pz, cameraYaw, stamina, device,
-  hudRef, hidden, grid, gen, onOpenMap, onOpenHelp, onOpenSettings, onOpenGenerate, onDash,
+  hudRef, hidden, grid, gen, onOpenMap, onOpenHelp, onOpenSettings, onOpenGenerate, onGreetWildlife, onDash,
   inWater, underwater, onJump, onDive,
 }: HudProps) {
   return (
@@ -117,6 +118,7 @@ export function Hud({
 
       {/* while a region is being made the E prompt rests */}
       {(!gen || !gen.active) && <MistMarker onOpen={onOpenGenerate} device={device} paused={!!hidden} />}
+      {(!gen || !gen.active) && <WildlifeMarker onGreet={() => onGreetWildlife?.()} device={device} paused={!!hidden} />}
     </div>
   );
 }
@@ -162,6 +164,48 @@ function MistMarker({ onOpen, device, paused }: { onOpen: () => void; device: 'k
     <button ref={ref} className="mist-marker ctl" onClick={onOpen} aria-label="开拓海域 (E)" title="开拓海域 (E)">
       <span className="mist-key">{device === 'kbm' ? 'E' : '!'}</span>
       <span className="mist-label">开拓海域</span>
+    </button>
+  );
+}
+
+interface WildlifePromptState extends HudPoint {
+  label: string;
+}
+
+function WildlifeMarker({ onGreet, device, paused }: { onGreet: () => void; device: 'kbm' | 'touch'; paused: boolean }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const labelRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    if (paused) return;
+    let raf = 0;
+    const tick = () => {
+      const g = (window as unknown as { __mistIsles?: { wildlifePrompt?: WildlifePromptState } }).__mistIsles;
+      const el = ref.current;
+      const p = g?.wildlifePrompt;
+      if (el && p) {
+        if (p.visible) {
+          el.style.opacity = '1';
+          el.style.pointerEvents = 'auto';
+          el.style.transform = `translate(-50%, -100%) translate(${p.x}px, ${p.y - 10}px)`;
+          if (labelRef.current && labelRef.current.textContent !== p.label) {
+            labelRef.current.textContent = p.label;
+          }
+        } else {
+          el.style.opacity = '0';
+          el.style.pointerEvents = 'none';
+        }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [paused]);
+
+  return (
+    <button ref={ref} className="mist-marker wildlife-marker ctl" onClick={onGreet} aria-label="轻声问候 (E)" title="轻声问候 (E)">
+      <span className="mist-key">{device === 'kbm' ? 'E' : '♥'}</span>
+      <span ref={labelRef} className="mist-label">轻声问候</span>
     </button>
   );
 }
