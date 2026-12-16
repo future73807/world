@@ -121,7 +121,12 @@ export class InputController {
       this.lastPointer = { x: e.clientX, y: e.clientY };
       // single click on the canvas requests pointer lock — camera never snaps back
       if (!this.locked && this.dom.requestPointerLock) {
-        this.dom.requestPointerLock();
+        try {
+          const maybePromise = this.dom.requestPointerLock() as unknown as Promise<void> | undefined;
+          maybePromise?.catch?.(() => {});
+        } catch {
+          /* pointer lock unavailable in embedded/sandboxed view */
+        }
       }
     });
 

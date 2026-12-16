@@ -85,6 +85,25 @@ export interface BubbleVent {
   topY: number;
 }
 
+export interface DolphinAgent {
+  cx: number;
+  cz: number;
+  rx: number;
+  rz: number;
+  angle: number;
+  speed: number;
+  leapPhase: number;
+  leapPeriod: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  bank: number;
+  scale: number;
+  phase: number;
+}
+
 export interface UnderwaterPlan {
   kelp: SeabedSpot[];
   anemones: SeabedSpot[];
@@ -93,6 +112,7 @@ export interface UnderwaterPlan {
   fish: FishAgent[];
   jellies: JellyAgent[];
   mantas: MantaAgent[];
+  dolphins: DolphinAgent[];
 }
 
 export interface Bounds2D {
@@ -124,6 +144,7 @@ export function planSeabedFeatures(
   const fish: FishAgent[] = [];
   const jellies: JellyAgent[] = [];
   const mantas: MantaAgent[] = [];
+  const dolphins: DolphinAgent[] = [];
 
   // 1. Giant kelp groves on coastal shelves & mid-deep slopes (-9.2 < h < -1.1)
   const kelpClusters: { x: number; z: number; h: number }[] = [];
@@ -339,7 +360,86 @@ export function planSeabedFeatures(
     });
   }
 
-  return { kelp, anemones, clams, vents, fish, jellies, mantas };
+  // 8. Playful coastal leaping dolphin pods over open deep waters (h < -3.0)
+  let podTries = 600;
+  let pods = 0;
+  while (pods < 3 && podTries-- > 0) {
+    const cx = bounds.minX + rnd() * spanX;
+    const cz = bounds.minZ + rnd() * spanZ;
+    if (heightFn(cx, cz) > -3.4) continue;
+    const rx = lerp(9, 15, rnd());
+    const rz = lerp(8, 14, rnd());
+    // Ensure orbit stays mostly over open water
+    if (heightFn(cx + rx, cz) > -1.8 || heightFn(cx - rx, cz) > -1.8 || heightFn(cx, cz + rz) > -1.8 || heightFn(cx, cz - rz) > -1.8) {
+      continue;
+    }
+    const podSize = 2 + (rnd() > 0.45 ? 1 : 0);
+    const baseAngle = rnd() * Math.PI * 2;
+    const dir = rnd() > 0.5 ? 1 : -1;
+    const spd = lerp(0.28, 0.40, rnd()) * dir;
+    for (let k = 0; k < podSize; k++) {
+      const a = baseAngle - k * 0.22 * dir;
+      const prx = rx + (k - 1) * 1.4;
+      const prz = rz + (k - 1) * 1.2;
+      dolphins.push({
+        cx,
+        cz,
+        rx: prx,
+        rz: prz,
+        angle: a,
+        speed: spd,
+        leapPhase: rnd() * 7 + k * 0.45,
+        leapPeriod: lerp(6.5, 9.5, rnd()),
+        x: cx + Math.cos(a) * prx,
+        y: -1.1,
+        z: cz + Math.sin(a) * prz,
+        yaw: 0,
+        pitch: 0,
+        bank: 0,
+        scale: lerp(0.92, 1.18, rnd()),
+        phase: rnd() * Math.PI * 2,
+      });
+    }
+    pods++;
+  }
+
+  return { kelp, anemones, clams, vents, fish, jellies, mantas, dolphins };
+}
+
+/** Per-frame step for leaping coastal dolphins (graceful wave breaches & playful swim arcs). */
+export function stepDolphins(agents: DolphinAgent[], dt: number, elapsed: number, playerPos?: THREE.Vector3) {
+  if (dt <= 0) return;
+  for (let i = 0; i < agents.length; i++) {
+    const d = agents[i];
+    const prevX = d.x;
+    const prevY = d.y;
+    const prevZ = d.z;
+    // Slight speed excitement if player is swimming nearby
+    const nearSwim = playerPos && playerPos.y < 0.2 && Math.hypot(d.x - playerPos.x, d.z - playerPos.z) < 28;
+    d.angle += d.speed * (nearSwim ? 1.25 : 1.0) * dt;
+    d.x = d.cx + Math.cos(d.angle) * d.rx;
+    d.z = d.cz + Math.sin(d.angle) * d.rz;
+
+    const cycle = ((elapsed + d.leapPhase) % d.leapPeriod) / d.leapPeriod;
+    if (cycle < 0.28) {
+      // Smooth parabolic breach high above ocean waves (+2.1 BU peak)
+      const u = cycle / 0.28;
+      d.y = -1.1 + Math.sin(u * Math.PI) * 3.25;
+    } else {
+      // Graceful subsurface porpoising undulation
+      d.y = -1.05 + Math.sin(elapsed * 2.2 + d.phase) * 0.34;
+    }
+
+    const vx = d.x - prevX;
+    const vy = d.y - prevY;
+    const vz = d.z - prevZ;
+    const horiz = Math.hypot(vx, vz);
+    if (horiz > 1e-4) {
+      d.yaw = Math.atan2(vx, vz);
+      d.pitch = -Math.atan2(vy, horiz);
+      d.bank = d.speed > 0 ? -0.18 : 0.18;
+    }
+  }
 }
 
 /** Pure per-frame step for swimming fish schools (with slime evasion & seabed clearance). */
@@ -847,6 +947,61 @@ const FISH_PALETTE = [
   0xffd43b, // golden butterflyfish
   0xff5ca8, // orchid fairy basslet
 ];
+function buildDolphinGeometry(): THREE.BufferGeometry {
+  const parts: { geo: THREE.BufferGeometry; color: THREE.Color }[] = [];
+  const add = (geo: THREE.BufferGeometry, hex: number) => parts.push({ geo, color: new THREE.Color(hex) });
+  // Smooth streamlined body facing +Z (sculpted 2-subdiv organic ellipsoid, zero blocky primitives)
+  const torso = new THREE.SphereGeometry(0.42, 12, 8);
+  torso.scale(0.80, 0.86, 2.72);
+  add(torso, 0x5c8fb8);
+
+  // Pale silver-blue underbelly
+  const belly = new THREE.SphereGeometry(0.34, 10, 7);
+  belly.scale(0.76, 0.55, 2.22);
+  belly.translate(0, -0.15, 0.14);
+  add(belly, 0xd8eef9);
+
+  // Smooth tapered rostrum / snout
+  const snout = new THREE.ConeGeometry(0.15, 0.68, 8);
+  snout.rotateX(Math.PI / 2);
+  snout.translate(0, -0.05, 1.26);
+  add(snout, 0x6ea2ca);
+
+  // Swept curved dorsal fin (flattened tapered cone)
+  const dorsal = new THREE.ConeGeometry(0.19, 0.56, 6);
+  dorsal.scale(0.28, 1.0, 1.32);
+  dorsal.rotateX(-0.46);
+  dorsal.translate(0, 0.44, -0.06);
+  add(dorsal, 0x4b7ba3);
+
+  // Swept curved pectoral flippers (tapered teardrop cones, zero BoxGeometry!)
+  for (const side of [-1, 1]) {
+    const fin = new THREE.ConeGeometry(0.14, 0.64, 6);
+    fin.scale(1.0, 1.0, 0.30);
+    fin.rotateZ(-side * 1.28);
+    fin.rotateY(-side * 0.44);
+    fin.translate(side * 0.44, -0.15, 0.24);
+    add(fin, 0x4b7ba3);
+  }
+
+  // Tapered tail stock + twin swept crescent tail flukes
+  const tailStock = new THREE.ConeGeometry(0.19, 0.90, 7);
+  tailStock.rotateX(-Math.PI / 2);
+  tailStock.translate(0, 0, -1.20);
+  add(tailStock, 0x4f80a8);
+
+  for (const side of [-1, 1]) {
+    const fluke = new THREE.ConeGeometry(0.18, 0.62, 6);
+    fluke.scale(0.26, 1.0, 0.92);
+    fluke.rotateZ(-side * 1.48);
+    fluke.rotateY(side * 0.34);
+    fluke.translate(side * 0.34, 0, -1.66);
+    add(fluke, 0x426f96);
+  }
+
+  return mergeGeos(parts);
+}
+
 const JELLY_PALETTE = [0x58f2ff, 0xf084ff, 0x7effc8];
 
 const RAY_COUNT = 18;
@@ -856,7 +1011,7 @@ const SNOW_COUNT = 140;
 export class UnderwaterWorld {
   readonly group = new THREE.Group();
   private field!: IslandField;
-  private plan: UnderwaterPlan = { kelp: [], anemones: [], clams: [], vents: [], fish: [], jellies: [], mantas: [] };
+  private plan: UnderwaterPlan = { kelp: [], anemones: [], clams: [], vents: [], fish: [], jellies: [], mantas: [], dolphins: [] };
 
   private kelpMesh: THREE.InstancedMesh | null = null;
   private anemoneMesh: THREE.InstancedMesh | null = null;
@@ -864,6 +1019,7 @@ export class UnderwaterWorld {
   private fishMesh: THREE.InstancedMesh | null = null;
   private jellyMesh: THREE.InstancedMesh | null = null;
   private mantaMesh: THREE.InstancedMesh | null = null;
+  private dolphinMesh: THREE.InstancedMesh | null = null;
 
   private rayGroup = new THREE.Group();
   private rayMat: THREE.ShaderMaterial;
@@ -986,7 +1142,7 @@ export class UnderwaterWorld {
   }
 
   private clearDynamicMeshes() {
-    for (const m of [this.kelpMesh, this.anemoneMesh, this.clamMesh, this.fishMesh, this.jellyMesh, this.mantaMesh, this.bubblePoints]) {
+    for (const m of [this.kelpMesh, this.anemoneMesh, this.clamMesh, this.fishMesh, this.jellyMesh, this.mantaMesh, this.dolphinMesh, this.bubblePoints]) {
       if (!m) continue;
       this.group.remove(m);
       m.geometry.dispose();
@@ -998,6 +1154,7 @@ export class UnderwaterWorld {
     this.fishMesh = null;
     this.jellyMesh = null;
     this.mantaMesh = null;
+    this.dolphinMesh = null;
     this.bubblePoints = null;
     this.bubbleSeeds = [];
   }
@@ -1243,6 +1400,35 @@ export class UnderwaterWorld {
       this.group.add(im);
     }
 
+    // 6b. Playful coastal leaping dolphins with vertical tail-fluke undulation
+    if (this.plan.dolphins.length) {
+      const geo = buildDolphinGeometry();
+      const mat = new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.34,
+        metalness: 0.06,
+        flatShading: true,
+      });
+      mat.onBeforeCompile = (shader) => {
+        shader.uniforms.uTime = this.timeUniform;
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', `#include <common>\nuniform float uTime;`)
+          .replace(
+            '#include <begin_vertex>',
+            `#include <begin_vertex>
+            float dPhase = instanceMatrix[3][0] * 0.4 + instanceMatrix[3][2] * 0.3;
+            float dTail = clamp( -position.z * 0.65, 0.0, 1.0 );
+            transformed.y += sin( uTime * 8.5 + dPhase + position.z * 3.0 ) * 0.16 * dTail;`,
+          );
+      };
+      const im = new THREE.InstancedMesh(geo, mat, this.plan.dolphins.length);
+      im.frustumCulled = false;
+      im.castShadow = true;
+      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.dolphinMesh = im;
+      this.group.add(im);
+    }
+
     // 7. Rising seabed bubble streams from coral vents
     if (this.plan.vents.length) {
       const total = this.plan.vents.length * BUBBLE_PER_VENT;
@@ -1333,6 +1519,21 @@ export class UnderwaterWorld {
       this.mantaMesh.instanceMatrix.needsUpdate = true;
     }
 
+    // 3b. Update leaping coastal dolphins
+    if (this.dolphinMesh && this.plan.dolphins.length) {
+      stepDolphins(this.plan.dolphins, dt, elapsed, playerPos);
+      for (let i = 0; i < this.plan.dolphins.length; i++) {
+        const d = this.plan.dolphins[i];
+        _pos.set(d.x, d.y, d.z);
+        _euler.set(d.pitch, d.yaw, d.bank, 'YXZ');
+        _quat.setFromEuler(_euler);
+        _scale.set(d.scale, d.scale, d.scale);
+        _mat.compose(_pos, _quat, _scale);
+        this.dolphinMesh.setMatrixAt(i, _mat);
+      }
+      this.dolphinMesh.instanceMatrix.needsUpdate = true;
+    }
+
     // 4. Update rising seabed bubble columns
     if (this.bubblePoints && this.bubbleSeeds.length) {
       const attr = this.bubblePoints.geometry.getAttribute('position') as THREE.BufferAttribute;
@@ -1380,6 +1581,7 @@ export class UnderwaterWorld {
       fish: this.plan.fish.length,
       jellies: this.plan.jellies.length,
       mantas: this.plan.mantas.length,
+      dolphins: this.plan.dolphins.length,
       vents: this.plan.vents.length,
     };
   }

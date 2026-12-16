@@ -103,6 +103,13 @@ export class Slime {
   private pupils: THREE.Mesh[] = [];
   private lids: THREE.Mesh[] = [];
   private core: THREE.Mesh;
+  private bodyMat: THREE.MeshStandardMaterial;
+  private glossUniform = { value: 0.22 };
+  private sparkUniform = { value: 0.3 };
+  private snowFrostUniform = { value: 0 };
+  private emoteRing: THREE.Mesh;
+  private emoteMat: THREE.MeshBasicMaterial;
+  private emoteTimer = 0;
 
   private blink = 0;
   private blinkTimer = 1.8;
@@ -146,15 +153,20 @@ export class Slime {
       envMapIntensity: 1.3,
       depthWrite: true,
     });
+    this.bodyMat = bodyMat;
     bodyMat.onBeforeCompile = (shader) => {
       shader.uniforms.uRimColor = { value: new THREE.Color(PAL.slimeRim) };
       shader.uniforms.uRimPower = { value: 3.1 };
       shader.uniforms.uRimStrength = { value: 0.6 };
       shader.uniforms.uGlossColor = { value: new THREE.Color(0xffffff) };
-      shader.uniforms.uGlossStrength = { value: 0.22 };
-      shader.uniforms.uSparkStrength = { value: 0.3 };
+      shader.uniforms.uGlossStrength = this.glossUniform;
+      shader.uniforms.uSparkStrength = this.sparkUniform;
+      shader.uniforms.uSnowFrost = this.snowFrostUniform;
       shader.uniforms.uHornColor = { value: new THREE.Color(0x9fe6ea) };
       shader.uniforms.uSparkleColor = { value: new THREE.Color(0xeafffb) };
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', `#include <common>\nvarying vec3 vSlimeLocalPos;\nvarying vec3 vSlimeLocalNrm;`)
+        .replace('#include <begin_vertex>', `#include <begin_vertex>\nvSlimeLocalPos = position;\nvSlimeLocalNrm = normalize(normal);`);
       shader.fragmentShader = shader.fragmentShader
         .replace(
           '#include <common>',
@@ -165,7 +177,10 @@ export class Slime {
            uniform vec3 uGlossColor;
            uniform float uGlossStrength;
            uniform vec3 uSparkleColor;
-           uniform float uSparkStrength;`,
+           uniform float uSparkStrength;
+           uniform float uSnowFrost;
+           varying vec3 vSlimeLocalPos;
+           varying vec3 vSlimeLocalNrm;`,
         )
         .replace(
           '#include <dithering_fragment>',
@@ -182,8 +197,16 @@ export class Slime {
            // tight sparkle dots, like the glints on the reference gel
            float sparkle = pow(max(dot(reflect(-viewDir, nrmDir), normalize(vec3(-0.5, 0.75, 0.4))), 0.0), 90.0);
            gl_FragColor.rgb += uSparkleColor * sparkle * uSparkStrength;
+           // zero-clip organic crown frost dusting during snowfall (deforms seamlessly with ears & squash!)
+           if (uSnowFrost > 0.01) {
+             float crownUp = smoothstep(0.58, 0.90, vSlimeLocalNrm.y);
+             float crownH = smoothstep(0.62, 0.88, vSlimeLocalPos.y);
+             float frostWave = sin(vSlimeLocalPos.x * 9.0 + vSlimeLocalPos.z * 7.5) * 0.08;
+             float frost = clamp((crownUp * crownH + frostWave * crownH) * uSnowFrost * 0.92, 0.0, 0.88);
+             gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.95, 0.98, 1.0), frost);
+           }
            // edges more opaque, centre see-through: gel read-through
-           gl_FragColor.a = clamp(0.55 + rim * 0.75 + facing * 0.32, 0.0, 1.0);`,
+           gl_FragColor.a = clamp(0.55 + rim * 0.75 + facing * 0.32 + uSnowFrost * 0.12 * smoothstep(0.62, 0.90, vSlimeLocalNrm.y), 0.0, 1.0);`,
         );
     };
     this.body = new THREE.Mesh(this.bodyGeo, bodyMat);
@@ -214,6 +237,24 @@ export class Slime {
       const eye = this.buildEye(side);
       this.root.add(eye);
     }
+
+    // Expanding friendship wave ring shown when greeting curious wildlife with `E`
+    const ringGeo = new THREE.RingGeometry(0.55, 0.72, 24);
+    ringGeo.rotateX(-Math.PI / 2);
+    this.emoteMat = new THREE.MeshBasicMaterial({
+      color: 0x9ef7ea,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.emoteRing = new THREE.Mesh(ringGeo, this.emoteMat);
+    this.emoteRing.name = 'Slime_EmoteRing';
+    this.emoteRing.position.set(0, 0.28, 0);
+    this.emoteRing.visible = false;
+    this.emoteRing.renderOrder = 5;
+    this.root.add(this.emoteRing);
 
     // Soft radial-feathered ground contact shadow: drapes cleanly over terrain slopes
     // beneath the slime without tilting with forward/strafe lean or double-offsetting air height.
@@ -504,6 +545,20 @@ export class Slime {
     this.blinkTimer = 0;
   }
 
+  /** Modulate wet-gel sheen in rain and smooth crown frost dusting during snowfall (zero clipping!). */
+  setWeather(wetness: number, snowCover: number) {
+    this.bodyMat.roughness = THREE.MathUtils.lerp(0.3, 0.14, wetness);
+    this.glossUniform.value = THREE.MathUtils.lerp(0.22, 0.46, wetness);
+    this.sparkUniform.value = THREE.MathUtils.lerp(0.3, 0.56, wetness);
+    this.snowFrostUniform.value = snowCover;
+  }
+
+  /** Cheerful friendship pulse (squash, blink, glowing wave ring) when greeting wildlife. */
+  triggerEmote() {
+    this.emoteTimer = 0.85;
+    this.blinkNow();
+  }
+
   update(
     dt: number,
     speedRatio: number,
@@ -586,7 +641,19 @@ export class Slime {
       eye.position.x += this.lookAt.x * 0.03;
     }
     this.core.position.y = 0.52 * sy;
-    this.core.scale.setScalar(1 + Math.sin(this.time * 2.4) * 0.05);
+    this.core.scale.setScalar(1 + Math.sin(this.time * 2.4) * 0.05 + (this.emoteTimer > 0 ? 0.28 : 0));
+
+    // Animate cheerful friendship wave ring
+    if (this.emoteTimer > 0) {
+      this.emoteTimer = Math.max(0, this.emoteTimer - dt);
+      const p = 1 - this.emoteTimer / 0.85;
+      this.emoteRing.visible = true;
+      this.emoteRing.scale.setScalar(1 + p * 3.6);
+      this.emoteRing.position.y = 0.24 + p * 0.45;
+      this.emoteMat.opacity = (1 - p) * 0.72;
+    } else {
+      this.emoteRing.visible = false;
+    }
 
     // Soft radial contact shadow: mounted directly on Player's un-tilted group so
     // forward lean, strafe roll, and step bob never slice it into the ground.

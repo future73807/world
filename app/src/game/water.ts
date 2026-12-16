@@ -78,12 +78,14 @@ export class Water {
         uFogFar: { value: 90 },
         uEye: { value: new THREE.Vector3() },
         uNight: { value: 0 },
+        uWaveScale: { value: 1 },
         uLakeCount: { value: 0 },
         uLakes: { value: lakeVecs },
         uLakeCols: { value: lakeCols },
       },
       vertexShader: /* glsl */ `
         uniform float uTime;
+        uniform float uWaveScale;
         varying vec3 vWorld;
         varying float vWave;
 
@@ -99,7 +101,7 @@ export class Water {
           float w2 = sin(ph2) * 0.052 + 0.010 * sin(ph2 * 2.0);
           float w3 = cos(ph3) * 0.024;
           float w4 = sin(ph4) * 0.014;
-          float h = w1 + w2 + w3 + w4;
+          float h = (w1 + w2 + w3 + w4) * uWaveScale;
           wp.y += h;
           vWorld = wp.xyz;
           vWave = h;
@@ -380,6 +382,12 @@ export class Water {
     this.mat.uniforms.uMid.value.setHex(opts.mid);
     this.mat.uniforms.uShallow.value.setHex(opts.shallow);
     this.mat.uniforms.uNight.value = opts.nightFactor;
+  }
+
+  /** Modulate ocean swell amplitude during rain/storms/snow without rebuilding geometry. */
+  setWeather(stormAmount: number, rainAmount: number, snowAmount: number) {
+    const scale = Math.max(0.28, 1.0 + rainAmount * 0.32 + stormAmount * 0.95 - snowAmount * 0.55);
+    this.mat.uniforms.uWaveScale.value = scale;
   }
 
   refreshAll() {

@@ -4,7 +4,8 @@ import { AssetLibrary, materialFor, materialForFauna, ModelEntry } from './asset
 import { mulberry32, lerp } from '../lib/noise';
 import { SPECIES, LANDMARKS } from './biomes';
 import type { BiomeWeights, PropRule, SpeciesRule } from './biomes';
-import { createFaunaSim, rigForFauna, stepFaunaSim, type FaunaRig, type FaunaSim } from './faunaAI';
+import { createFaunaSim, FAUNA_LABELS, greetFaunaSim, rigForFauna, stepFaunaSim, type FaunaRig, type FaunaSim } from './faunaAI';
+import type { ResolvedPlacement } from './spatialReferee';
 
 /**
  * Everything standing on the ground: where each prefab instance is, and the
@@ -144,16 +145,17 @@ const _s = new THREE.Vector3();
 const _axis = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 
-function instanceOf(entry: ModelEntry, x: number, y: number, z: number, slope: number, nrm: [number, number, number], s: number, rot: number, tile: number, spacing: number, waterSurface = false): PropInstance {
+function instanceOf(entry: ModelEntry, x: number, y: number, z: number, slope: number, nrm: [number, number, number], s: number, rot: number, tile: number, spacing: number, waterSurface = false, upright = false): PropInstance {
   const solid = !!entry.collide;
   const isShrub = entry.kind === 'shrub';
   const isGroundCover = !solid && !isShrub && (entry.kind === 'plant' || entry.kind === 'detail');
   // Ground cover (grass tufts, ferns, wildflowers, starfish) sits flush on the exact triangle
   // surface and tilts closely with the hillside normal so no leaf tips bury into slopes.
-  const sink = solid ? entry.sink + slope * 0.95 : isShrub ? Math.max(0.02, entry.sink + slope * 0.32) : 0;
+  // Explicit architectural landmarks (`upright = true`) stand plumb vertical with gentle foundation grounding.
+  const sink = upright ? Math.max(0.06, entry.sink + slope * 0.45) : solid ? entry.sink + slope * 0.95 : isShrub ? Math.max(0.02, entry.sink + slope * 0.32) : 0;
   _p.set(x, y - sink * s, z);
   _qy.setFromAxisAngle(UP, rot);
-  if (!waterSurface && (solid || isShrub || isGroundCover)) {
+  if (!waterSurface && !upright && (solid || isShrub || isGroundCover)) {
     _axis.set(-nrm[2], 0, nrm[0]);
     if (_axis.lengthSq() > 1e-6) {
       _axis.normalize();
@@ -166,7 +168,7 @@ function instanceOf(entry: ModelEntry, x: number, y: number, z: number, slope: n
   } else {
     _q.copy(_qy);
   }
-  _s.set(s, s * (0.94 + (rot / (Math.PI * 2)) * 0.15), s);
+  _s.set(s, upright ? s : s * (0.94 + (rot / (Math.PI * 2)) * 0.15), s);
   _m.compose(_p, _q, _s);
   // one foot: one cylinder round it. Several feet (an arch, a rib cage): a cylinder
   // each, turned with the instance, so the opening between them stays open to walk through
@@ -223,6 +225,7 @@ export function scatterTile(
   seed: number,
   avoid: Avoid[],
   surfaceHeight?: (x: number, z: number) => number,
+  explicitPlacements?: ResolvedPlacement[],
 ): { placed: PropInstance[]; missing: string[] } {
   const rnd = mulberry32(seed);
   const placed: PropInstance[] = [];
@@ -232,6 +235,33 @@ export function scatterTile(
   const scratch: PropInstance[] = [];
   const w: BiomeWeights = { snow: 0, desert: 0, swamp: 0, forest: 0, meadow: 0, volcanic: 0, taiga: 0, jungle: 0, badlands: 0, tundra: 0, highland: 0, glacier: 0 };
   const tm: [number, number] = [0, 0];
+
+  // Phase 1: Explicit WorldClaw-style Scene Graph placements (already vetted by SpatialReferee)
+  const localAvoid: Avoid[] = [...avoid];
+  if (explicitPlacements && explicitPlacements.length) {
+    for (const ep of explicitPlacements) {
+      const lib = library.get(ep.model);
+      if (!lib) {
+        missing.push(ep.model);
+        continue;
+      }
+      const entry = lib.entry;
+      const isWater = ep.zone === 'water' || ep.zone === 'shore';
+      const y = ep.zone === 'water' ? SEA - 0.12 : ep.zone === 'shore' ? SEA - 0.08 : sampleH(ep.x, ep.z);
+      const slope = isWater ? 0 : field.slope(ep.x, ep.z);
+      const nrm: [number, number, number] = isWater ? [0, 1, 0] : field.normal(ep.x, ep.z);
+      const sc = ep.scale * lerp(entry.scale[0], entry.scale[1], 0.5);
+      const inst = instanceOf(entry, ep.x, y, ep.z, slope, nrm, sc, ep.yaw, key, Math.max(2.0, ep.footprintR * 1.4), isWater, ep.upright);
+      placed.push(inst);
+      // Reserve clearing around explicit structures so background trees/rocks never clip into them
+      localAvoid.push({
+        x: ep.x,
+        z: ep.z,
+        r: Math.max(1.8, ep.footprintR + (ep.op === 'hero_place' ? 2.4 : 1.4)),
+        solidOnly: ep.op !== 'hero_place',
+      });
+    }
+  }
 
   // what to grow, and how much of it. A species' niche, averaged over the tile,
   // turns "this dense where it is at home" into a number of plants to expect here.
@@ -243,8 +273,11 @@ export function scatterTile(
   }
   const jobs: Job[] = [];
   const hasExtra = !!(tile.spec.extra && tile.spec.extra.length > 0);
-  const hasExtraLandmark = !!tile.spec.extra?.some((r) => r.landmark);
-  const isPromptTile = (tile.spec.source === 'ai' || tile.spec.source === 'local') && hasExtra;
+  const hasExplicitLayout = !!(explicitPlacements && explicitPlacements.length > 0);
+  const hasExtraLandmark =
+    !!tile.spec.extra?.some((r) => r.landmark) ||
+    !!explicitPlacements?.some((ep) => ep.op === 'hero_place');
+  const isPromptTile = (tile.spec.source === 'ai' || tile.spec.source === 'local') && (hasExtra || hasExplicitLayout);
   if (tile.props) {
     for (const rule of tile.props) jobs.push({ rule, target: rule.n, priority: 2 });
   } else {
@@ -286,7 +319,7 @@ export function scatterTile(
   jobs.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || (b.rule.landmark ? 1 : 0) - (a.rule.landmark ? 1 : 0));
 
   const blocked = (x: number, z: number, solid: boolean) => {
-    for (const a of avoid) {
+    for (const a of localAvoid) {
       if (a.solidOnly && !solid) continue;
       const dx = x - a.x;
       const dz = z - a.z;
@@ -368,7 +401,18 @@ export function scatterTile(
     }
     const slope = field.slope(x, z);
     if (slope > (rule.maxSlope ?? 0.7)) return null;
-    if (blocked(x, z, !!library.get(rule.model)?.entry.collide)) return null;
+    const isSolidModel = !!library.get(rule.model)?.entry.collide;
+    if (blocked(x, z, isSolidModel)) return null;
+    // Keep stamped gravel walking paths clear of blocking trees, boulders, and shrubs
+    if (isSolidModel && field.isOnPath(x, z, 0.85)) return null;
+    // Keep 3D cave mouths, skylights, and flowing river channels clear of blocking trees & boulders
+    const caves = field.getCaves();
+    if (caves && caves.isNearEntrance(x, z, isSolidModel ? 3.8 : 2.1)) return null;
+    const hydro = field.getHydrology();
+    if (hydro && !rule.water) {
+      const hs = hydro.sample(x, z);
+      if (hs.inWater > (isSolidModel ? 0.08 : 0.35) || (isSolidModel && hs.bankWet > 0.32)) return null;
+    }
     return { x, z, h, slope, nrm: [0, 1, 0] as [number, number, number] };
   };
 
@@ -427,7 +471,7 @@ export function scatterTile(
         const inst = instanceOf(entry, best.x, sampleH(best.x, best.z), best.z, best.slope, best.nrm, sc, rnd() * Math.PI * 2, key, spacing, false);
         placed.push(inst);
         // and claims a clearing around itself
-        avoid.push({ x: best.x, z: best.z, r: entry.size[0] * 0.55 + 2.2 });
+        localAvoid.push({ x: best.x, z: best.z, r: entry.size[0] * 0.55 + 2.2 });
       }
       continue;
     }
@@ -923,6 +967,8 @@ export class PropRenderer {
     camQuat?: THREE.Quaternion,
     propSet?: PropSet,
     surfaceHeight?: (x: number, z: number) => number,
+    playerSpeed = 3.5,
+    rainAmount = 0,
   ) {
     if (!this.faunaGroups.length || dt <= 0) return;
     const activeR2 = (this.farRadius + 12) ** 2;
@@ -972,7 +1018,7 @@ export class PropRenderer {
         const pd2 = pdx * pdx + pdz * pdz;
         if (pd2 > activeR2) continue;
 
-        stepFaunaSim(sim, dt, terrainQuery, px, pz, dayTime);
+        stepFaunaSim(sim, dt, terrainQuery, px, pz, dayTime, playerSpeed, rainAmount);
         inst.x = sim.x;
         inst.y = sim.y;
         inst.z = sim.z;
@@ -1092,6 +1138,46 @@ export class PropRenderer {
     this.faunaShadowMesh.instanceMatrix.needsUpdate = true;
     this.sleepZMesh.count = zCount;
     this.sleepZMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Find nearest friendly/observable animal within reach for contextual `E` greeting prompt. */
+  nearestFriendlyFauna(px: number, pz: number, maxDist = 7.2): { model: string; name: string; x: number; y: number; z: number; dist: number } | null {
+    let best: { model: string; name: string; x: number; y: number; z: number; dist: number } | null = null;
+    let bestD = maxDist;
+    for (const group of this.faunaGroups) {
+      for (const a of group.agents) {
+        const sim = a.sim;
+        if (sim.state === 'flee') continue;
+        const d = Math.hypot(sim.x - px, sim.z - pz);
+        if (d < bestD) {
+          bestD = d;
+          const info = FAUNA_LABELS[sim.model] ?? { name: '小动物', greet: '小动物开心地回应了你' };
+          best = { model: sim.model, name: info.name, x: sim.x, y: sim.y, z: sim.z, dist: d };
+        }
+      }
+    }
+    return best;
+  }
+
+  /** Greet the nearest animal within `maxDist` — triggers a cheerful `play` reaction and returns toast copy. */
+  greetNearestFauna(px: number, pz: number, maxDist = 7.5): { model: string; message: string } | null {
+    let bestSim: FaunaSim | null = null;
+    let bestD = maxDist;
+    for (const group of this.faunaGroups) {
+      for (const a of group.agents) {
+        const sim = a.sim;
+        if (sim.state === 'flee') continue;
+        const d = Math.hypot(sim.x - px, sim.z - pz);
+        if (d < bestD) {
+          bestD = d;
+          bestSim = sim;
+        }
+      }
+    }
+    if (!bestSim) return null;
+    greetFaunaSim(bestSim, px, pz);
+    const info = FAUNA_LABELS[bestSim.model] ?? { name: '小动物', greet: '小动物开心地回应了你' };
+    return { model: bestSim.model, message: info.greet };
   }
 
   /** Snapshot of live fauna positions, states, and animation blends. */

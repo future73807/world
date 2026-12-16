@@ -95,8 +95,28 @@ export class Player {
 
   state: LocomotionState = 'idle';
   speed = 0;
+  /** True when inside a walkable 3D cave tunnel or terminal hall */
+  insideCave = false;
+  /** 0..1 smoothly ramping from cave entrance to deep hall */
+  caveDepth = 0;
   /** solid obstacles, assigned by the engine (it owns the blocker list) */
   colliders: Collider[] = [];
+  /** optional 3D cave interior collision query assigned by the engine */
+  caveQuery:
+    | ((
+        x: number,
+        y: number,
+        z: number,
+        radius?: number,
+      ) => {
+        inside: boolean;
+        depthFactor: number;
+        floorY: number;
+        ceilingY: number;
+        pushX: number;
+        pushZ: number;
+      })
+    | null = null;
   /** current walkable-world radius; the engine widens it as regions are wished in */
   boundaryRadius = 47.5;
 
@@ -251,7 +271,19 @@ export class Player {
       }
     }
 
-    const groundNow = this.field.height(this.pos.x, this.pos.z);
+    const cave = this.caveQuery ? this.caveQuery(this.pos.x, this.pos.y, this.pos.z, slideRadius) : null;
+    if (cave && cave.inside) {
+      this.pos.x += cave.pushX;
+      this.pos.z += cave.pushZ;
+      this.insideCave = true;
+      this.caveDepth = cave.depthFactor;
+    } else {
+      this.insideCave = false;
+      this.caveDepth = 0;
+    }
+
+    const groundNow = cave && cave.inside ? cave.floorY : this.field.height(this.pos.x, this.pos.z);
+    const ceilingNow = cave && cave.inside ? cave.ceilingY : Infinity;
     // what is under the slime: the floor, and the water that may be standing on it
     const depth = -groundNow;
     this.inWater = depth > SWIM_DEPTH;
@@ -278,6 +310,10 @@ export class Player {
     if (!this.grounded) {
       this.verticalVel -= this.gravity * dt;
       this.pos.y += this.verticalVel * dt;
+      if (this.pos.y + SLIME_HEIGHT + 0.12 > ceilingNow && this.verticalVel > 0) {
+        this.pos.y = ceilingNow - SLIME_HEIGHT - 0.12;
+        this.verticalVel = 0;
+      }
       // coming down on the floor — or, over deep water, breaking the surface again
       const intoWater = this.inWater && this.verticalVel < 0 && this.pos.y <= floatY + 0.05;
       if (this.pos.y <= groundNow || intoWater) {
@@ -382,7 +418,11 @@ export class Player {
     const py = this.pos.y;
     const yaw = this.yaw;
     const air = Math.max(0, this.pos.y - groundNow);
-    this.slime.update(dt, speedRatio, (wx, wz) => this.field.height(wx, wz) - py, yaw, px, pz, air);
+    const floorQuery =
+      cave && cave.inside
+        ? (_wx: number, _wz: number) => groundNow - py
+        : (wx: number, wz: number) => this.field.height(wx, wz) - py;
+    this.slime.update(dt, speedRatio, floorQuery, yaw, px, pz, air);
     this.wasInWater = this.inWater;
     this.group.position.copy(this.pos);
     this.group.rotation.y = this.yaw;
@@ -392,9 +432,25 @@ export class Player {
 
     // the slime glances toward the camera when idle for that curious read
     if (this.state === 'idle') {
+      this.idleTimer += dt;
       this.slime.setLook(Math.sin(this.idleTimer * 0.8) * 0.5, 0);
     } else {
       this.slime.setLook(0, 0);
+    }
+  }
+
+  /** Forward dynamic weather state (rain sheen + snow cap) to the slime. */
+  setWeather(wetness: number, snowCover: number) {
+    this.slime.setWeather(wetness, snowCover);
+  }
+
+  /** Trigger a gentle friendship bounce + glowing ripple wave (used on `E` wildlife interaction). */
+  triggerEmote() {
+    this.slime.triggerEmote();
+    if (this.grounded && !this.inWater) {
+      this.verticalVel = 2.6;
+      this.grounded = false;
+      this.slime.setSquash(-0.48);
     }
   }
 

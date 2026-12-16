@@ -5,7 +5,7 @@ import { mulberry32 } from '../lib/noise';
  * Decoupled from Three.js so locomotion, state transitions, and animation blends are
  * deterministic, smooth, and directly unit-testable.
  */
-export type FaunaState = 'idle' | 'walk' | 'run' | 'eat' | 'sleep' | 'flee';
+export type FaunaState = 'idle' | 'walk' | 'run' | 'eat' | 'sleep' | 'flee' | 'trust' | 'play';
 
 /** 0 = quadruped, 1 = bipedal bird (chicken), 2 = hopping amphibian (frog) */
 export type FaunaRigMode = 0 | 1 | 2;
@@ -98,6 +98,10 @@ export interface FaunaSim {
   bodyLift: number;
   bodyPitch: number;
   bodyRoll: number;
+  /** 0..1 trust/calm built when player approaches slowly without sprinting */
+  calm: number;
+  /** Remaining seconds of joyful play response after player greets with `E` */
+  playTimer: number;
   rng: () => number;
 }
 
@@ -537,8 +541,31 @@ export function createFaunaSim(
     bodyLift: 0,
     bodyPitch: 0,
     bodyRoll: 0,
+    calm: 0,
+    playTimer: 0,
     rng,
   };
+}
+
+/** Chinese display names & cheerful greeting messages for non-violent wildlife friendship. */
+export const FAUNA_LABELS: Record<string, { name: string; greet: string }> = {
+  cc0_deer: { name: '林间小鹿', greet: '林间小鹿向你微微低头致意' },
+  cc0_fox: { name: '赤尾小狐', greet: '小狐狸摇着尾巴好奇地凑近嗅了嗅' },
+  cc0_cow: { name: '草甸野牛', greet: '温顺的野牛轻轻晃头回应了你' },
+  cc0_cat: { name: '流浪小猫', greet: '小猫开心地晃尾蹭了过来' },
+  cc0_hedgehog: { name: '林下刺猬', greet: '小刺猬舒展开身子冲你眨眨眼' },
+  cc0_chicken: { name: '丛林野鸡', greet: '野鸡扑棱翅膀原地跳了跳' },
+  cc0_frog: { name: '水畔青蛙', greet: '青蛙“呱”地蹦起了一个高高的弧线' },
+};
+
+/** Trigger a non-violent joyful play reaction when the player slime greets an animal with `E`. */
+export function greetFaunaSim(sim: FaunaSim, playerX: number, playerZ: number): void {
+  sim.state = 'play';
+  sim.playTimer = 3.4;
+  sim.timer = 3.4;
+  sim.calm = Math.min(1, sim.calm + 0.55);
+  sim.targetYaw = Math.atan2(playerX - sim.x, playerZ - sim.z);
+  sim.targetHeadYaw = 0;
 }
 
 /**
@@ -552,6 +579,8 @@ export function stepFaunaSim(
   playerX: number,
   playerZ: number,
   dayTime = 0.42,
+  playerSpeed = 3.5,
+  rainAmount = 0,
 ): void {
   if (dt <= 0) return;
   const stepDt = Math.min(dt, 0.05);
@@ -562,10 +591,25 @@ export function stepFaunaSim(
   const pDist = Math.hypot(pdx, pdz);
 
   sim.timer -= stepDt;
+  if (sim.playTimer > 0) sim.playTimer = Math.max(0, sim.playTimer - stepDt);
 
-  // 1. Reactive awareness of the player slime
-  if (sim.state === 'sleep' && pDist < tr.wakeRadius) {
-    if (tr.shy && tr.fleeRadius > 0) {
+  // Build trust when the player moves gently or pauses within curious distance
+  const gentleApproach = playerSpeed < 2.2 && pDist < tr.curiousRadius && pDist > 1.3;
+  if (gentleApproach) {
+    sim.calm = Math.min(1, sim.calm + stepDt * 0.42);
+  } else if (playerSpeed > 4.5 && pDist < tr.curiousRadius) {
+    sim.calm = Math.max(0, sim.calm - stepDt * 0.85);
+  } else {
+    sim.calm = Math.max(0, sim.calm - stepDt * 0.08);
+  }
+
+  // 1. Reactive awareness of the player slime & weather shelter
+  const scaredBySprint = tr.shy && tr.fleeRadius > 0 && pDist < tr.fleeRadius && pDist > 0.05 && sim.calm < 0.35 && playerSpeed >= 2.2;
+  if (sim.playTimer > 0) {
+    sim.state = 'play';
+    sim.targetYaw = Math.atan2(playerX - sim.x, playerZ - sim.z);
+  } else if (sim.state === 'sleep' && pDist < tr.wakeRadius) {
+    if (tr.shy && tr.fleeRadius > 0 && playerSpeed >= 2.2) {
       sim.state = 'flee';
       sim.targetYaw = Math.atan2(pdx, pdz);
       sim.timer = durationForState('flee', sim.rng);
@@ -573,12 +617,20 @@ export function stepFaunaSim(
       sim.state = 'idle';
       sim.timer = 2.0 + sim.rng() * 2.0;
     }
-  } else if (tr.shy && tr.fleeRadius > 0 && pDist < tr.fleeRadius && pDist > 0.05) {
+  } else if (scaredBySprint) {
     sim.state = 'flee';
     sim.targetYaw = Math.atan2(pdx, pdz);
     sim.timer = Math.max(sim.timer, 1.5);
+  } else if (gentleApproach && sim.calm > 0.45 && pDist > 2.3 && pDist < 6.8 && sim.state !== 'sleep') {
+    // Non-violent trust: curious approach toward a gentle slime!
+    sim.state = 'trust';
+    sim.targetYaw = Math.atan2(playerX - sim.x, playerZ - sim.z);
+    sim.timer = Math.max(sim.timer, 1.4);
   } else if (sim.timer <= 0) {
-    const next = pickNextState(sim, dayTime);
+    let next = pickNextState(sim, dayTime);
+    // During heavy rain/storm, non-amphibian animals curl up to shelter more frequently
+    if (rainAmount > 0.45 && sim.rig.mode !== 2 && next === 'run') next = 'sleep';
+    if (rainAmount > 0.55 && sim.rig.mode !== 2 && sim.rng() < 0.42) next = 'sleep';
     sim.state = next;
     sim.timer = durationForState(next, sim.rng);
     if (next === 'walk' || next === 'run') {
@@ -589,9 +641,14 @@ export function stepFaunaSim(
   }
 
   // 2. Smooth heading & curious head tracking
-  const moving = sim.state === 'walk' || sim.state === 'run' || sim.state === 'flee';
-  const turnRate = sim.state === 'flee' ? 8.2 : sim.state === 'run' ? 5.6 : sim.state === 'walk' ? 3.4 : 0.8;
-  if (moving) {
+  const moving = sim.state === 'walk' || sim.state === 'run' || sim.state === 'flee' || sim.state === 'trust';
+  const turnRate =
+    sim.state === 'flee' ? 8.2
+      : sim.state === 'play' ? 6.5
+        : sim.state === 'run' ? 5.6
+          : sim.state === 'walk' || sim.state === 'trust' ? 3.6
+            : 0.8;
+  if (moving || sim.state === 'play') {
     sim.yaw = wrapAng(sim.yaw + wrapAng(sim.targetYaw - sim.yaw) * Math.min(1, turnRate * stepDt));
   }
 
@@ -629,7 +686,11 @@ export function stepFaunaSim(
 
   if (moving && awakeFactor > 0.15) {
     const isFast = sim.state === 'run' || sim.state === 'flee';
-    const spd = (sim.state === 'flee' ? tr.runSpeed * 1.18 : isFast ? tr.runSpeed : tr.walkSpeed) * awakeFactor;
+    const baseSpd =
+      sim.state === 'flee' ? tr.runSpeed * 1.18
+        : sim.state === 'trust' ? tr.walkSpeed * 0.65
+          : isFast ? tr.runSpeed : tr.walkSpeed;
+    const spd = baseSpd * awakeFactor;
 
     // Frogs surge forward mainly during the airborne part of their hop!
     const frogHopBoost = sim.rig.mode === 2 ? Math.max(0.12, Math.sin(sim.gaitPhase)) * 1.55 : 1.0;
@@ -685,12 +746,21 @@ export function stepFaunaSim(
       targetPitch = (stride - 0.5) * 0.04;
       targetRoll = Math.sin(sim.gaitPhase) * tr.waddle;
     }
+  } else if (sim.state === 'play') {
+    // Cheerful bounce + friendly head nod/bow when greeted by the player slime
+    sim.gaitPhase += stepDt * tr.runFreq * 0.9;
+    const hop = Math.max(0, Math.sin(sim.gaitPhase));
+    targetLift = hop * Math.max(0.14, tr.hopH * 1.45);
+    targetPitch = sim.model === 'cc0_deer' ? 0.22 * Math.sin(sim.breathPhase * 1.6) : -hop * 0.16;
+    targetRoll = Math.sin(sim.gaitPhase * 0.5) * 0.12;
+    targetMoveAmp = 0.55;
+    desiredAlert = 1.0;
   } else {
     sim.gaitPhase += stepDt * 0.6;
   }
 
   // Advance independent breathing / chewing / pecking / tail phase
-  const breathRate = sim.state === 'sleep' ? 1.15 : sim.state === 'eat' ? 2.4 : sim.state === 'flee' ? 3.6 : 1.75;
+  const breathRate = sim.state === 'sleep' ? 1.15 : sim.state === 'play' ? 3.2 : sim.state === 'eat' ? 2.4 : sim.state === 'flee' ? 3.6 : 1.75;
   sim.breathPhase += stepDt * breathRate;
 
   // 4. Smooth exponential damping for all skeletal shader channels (zero snapping!)
@@ -699,13 +769,15 @@ export function stepFaunaSim(
   const targetTail =
     sim.state === 'sleep'
       ? 0.06
-      : sim.state === 'run' || sim.state === 'flee'
-        ? 1.35
-        : sim.state === 'eat'
-          ? 0.65
-          : sim.state === 'walk'
-            ? 0.85
-            : 0.42;
+      : sim.state === 'play' || sim.state === 'trust'
+        ? 1.5
+        : sim.state === 'run' || sim.state === 'flee'
+          ? 1.35
+          : sim.state === 'eat'
+            ? 0.65
+            : sim.state === 'walk'
+              ? 0.85
+              : 0.42;
 
   sim.moveAmp = damp(sim.moveAmp, targetMoveAmp, 8.5, stepDt);
   sim.eatBlend = damp(sim.eatBlend, targetEat, 4.8, stepDt);

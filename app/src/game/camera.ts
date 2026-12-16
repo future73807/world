@@ -32,6 +32,15 @@ export class ThirdPersonCamera {
   ease = 1;
   sensitivity = 1;
   invertY = false;
+  /** optional 3D cave interior query so the camera frames tunnels cleanly without clipping above the hillside */
+  caveQuery:
+    | ((
+        x: number,
+        y: number,
+        z: number,
+        radius?: number,
+      ) => { inside: boolean; depthFactor: number; floorY: number; ceilingY: number })
+    | null = null;
 
   constructor(field: IslandField, camera: THREE.PerspectiveCamera) {
     this.field = field;
@@ -128,8 +137,10 @@ export class ThirdPersonCamera {
     }
 
     const diving = target.y < -0.65;
-    const wantPitch = diving ? Math.min(this.targetPitch, 0.08) : this.targetPitch;
-    const wantDist = diving ? Math.min(this.targetDistance, 6.2) : this.targetDistance;
+    const cave = this.caveQuery ? this.caveQuery(target.x, target.y, target.z, 0.45) : null;
+    const inCave = Boolean(cave && cave.inside && cave.depthFactor > 0.06);
+    const wantPitch = diving ? Math.min(this.targetPitch, 0.08) : inCave ? Math.min(this.targetPitch, 0.16) : this.targetPitch;
+    const wantDist = diving ? Math.min(this.targetDistance, 6.2) : inCave ? Math.min(this.targetDistance, 4.9) : this.targetDistance;
 
     this.yaw = damp(this.yaw, this.targetYaw, 13 * this.ease, dt);
     this.pitch = damp(this.pitch, wantPitch, (diving ? 7 : 13) * this.ease, dt);
@@ -160,16 +171,27 @@ export class ThirdPersonCamera {
       desired.copy(focus).addScaledVector(dirOut, this.distance + sprintPull);
     }
 
-    // pull the camera in when the line of sight crosses terrain or a solid prop
+    // pull the camera in when the line of sight crosses terrain or cave walls/ceilings
     const step = 0.55;
     const rayDir = desired.clone().sub(focus).normalize();
     let allowed = Math.min(this.distance, this.occlusionMax);
-    for (let d = 0.8; d <= this.distance; d += step) {
-      const p = focus.clone().addScaledVector(rayDir, d);
-      const ground = this.field.height(p.x, p.z);
-      if (p.y < ground + 0.45) {
-        allowed = Math.min(allowed, Math.max(1.9, d - 0.65));
-        break;
+    if (!inCave) {
+      for (let d = 0.8; d <= this.distance; d += step) {
+        const p = focus.clone().addScaledVector(rayDir, d);
+        const ground = this.field.height(p.x, p.z);
+        if (p.y < ground + 0.45) {
+          allowed = Math.min(allowed, Math.max(1.9, d - 0.65));
+          break;
+        }
+      }
+    } else if (cave) {
+      for (let d = 0.8; d <= this.distance; d += step) {
+        const p = focus.clone().addScaledVector(rayDir, d);
+        const cAt = this.caveQuery!(p.x, p.y, p.z, 0.35);
+        if (!cAt.inside || p.y > cAt.ceilingY - 0.35 || p.y < cAt.floorY + 0.35) {
+          allowed = Math.min(allowed, Math.max(1.8, d - 0.55));
+          break;
+        }
       }
     }
     if (allowed < this.distance) {
@@ -188,10 +210,14 @@ export class ThirdPersonCamera {
       this.smoothPos.y = damp(this.smoothPos.y, desired.y, lambdaY, dt);
     }
 
-    // never dip under the terrain (allow closer seabed clearance when diving)
-    const groundHere = this.field.height(this.smoothPos.x, this.smoothPos.z);
-    const minClear = diving ? 0.52 : 0.8;
-    if (this.smoothPos.y < groundHere + minClear) this.smoothPos.y = groundHere + minClear;
+    // never dip under the terrain (or escape above the cave ceiling when inside a 3D cave)
+    if (inCave && cave) {
+      this.smoothPos.y = Math.max(cave.floorY + 0.52, Math.min(cave.ceilingY - 0.35, this.smoothPos.y));
+    } else {
+      const groundHere = this.field.height(this.smoothPos.x, this.smoothPos.z);
+      const minClear = diving ? 0.52 : 0.8;
+      if (this.smoothPos.y < groundHere + minClear) this.smoothPos.y = groundHere + minClear;
+    }
 
     this.camera.position.copy(this.smoothPos);
     if (this.shake > 0.001) {
