@@ -10,6 +10,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 // --------------------------------------------------------------------------- math & noise
 
@@ -582,15 +583,42 @@ function addPart(base, glow, part, rnd, detail = 1) {
       const roofCol = parseColor(part.roof || part.color2, [0.76, 0.32, 0.25]);
       const woodCol = parseColor(part.wood, [0.44, 0.29, 0.19]);
       const winCol = parseColor('#ffdf88');
-      base.addBox(ox, oy + h * 0.5, oz, w, h, d, wallCol, rotY);
-      // pitched roof (pyramid/hip)
-      base.addFrustum(ox, oy + h - 0.1, oz, Math.max(w, d) * 0.78, oy + h + h * 0.68, 0.12, 4, roofCol, shadeColor(roofCol, 1.12));
-      // door + glowing windows
-      base.addBox(ox, oy + 0.72, oz + d * 0.5 + 0.04, 0.78, 1.44, 0.12, woodCol, rotY);
-      glow.addBox(ox - w * 0.28, oy + h * 0.56, oz + d * 0.5 + 0.04, 0.56, 0.56, 0.08, winCol, rotY);
-      glow.addBox(ox + w * 0.28, oy + h * 0.56, oz + d * 0.5 + 0.04, 0.56, 0.56, 0.08, winCol, rotY);
-      // chimney
-      base.addBox(ox + w * 0.28, oy + h + h * 0.35, oz - d * 0.15, 0.55, h * 0.7, 0.55, shadeColor(wallCol, 0.75), rotY);
+      const stoneCol = parseColor('#a4a69e');
+      // Grounded stone foundation plinth + crisp plaster walls
+      base.addBox(ox, oy + 0.16, oz, w + 0.28, 0.32, d + 0.28, stoneCol, rotY);
+      base.addBox(ox, oy + 0.28 + h * 0.5, oz, w, h, d, wallCol, rotY);
+      // Properly aligned hipped/pitched roof with overhanging eaves (never rotated 45 deg against walls!)
+      const eaveY = oy + 0.24 + h;
+      const peakY = eaveY + h * 0.64;
+      const hw = w * 0.5 + 0.34;
+      const hd = d * 0.5 + 0.34;
+      const ridgeHW = Math.max(0.25, w * 0.28);
+      const rc = Math.cos(rotY);
+      const rs = Math.sin(rotY);
+      const rpt = (lx, ly, lz) => [ox + lx * rc + lz * rs, ly, oz - lx * rs + lz * rc];
+      const b0 = rpt(-hw, eaveY, -hd);
+      const b1 = rpt(hw, eaveY, -hd);
+      const b2 = rpt(hw, eaveY, hd);
+      const b3 = rpt(-hw, eaveY, hd);
+      const rL = rpt(-ridgeHW, peakY, 0);
+      const rR = rpt(ridgeHW, peakY, 0);
+      const roofHi = shadeColor(roofCol, 1.12);
+      const roofLo = shadeColor(roofCol, 0.86);
+      // 4 crisp roof slopes (strict outward CCW winding) + downward soffit underside
+      base.addQuad(b1, b0, rL, rR, roofCol, roofCol, roofHi, roofHi);
+      base.addQuad(b3, b2, rR, rL, roofCol, roofCol, roofHi, roofHi);
+      base.addTri(b2, b1, rR, roofLo, roofLo, roofHi);
+      base.addTri(b0, b3, rL, roofLo, roofLo, roofHi);
+      base.addQuad(b0, b1, b2, b3, shadeColor(woodCol, 0.8));
+      // door + glowing windows (rotated cleanly with house)
+      const doorP = rpt(0, oy + 0.92, d * 0.5 + 0.04);
+      const winL = rpt(-w * 0.28, oy + 0.28 + h * 0.55, d * 0.5 + 0.04);
+      const winR = rpt(w * 0.28, oy + 0.28 + h * 0.55, d * 0.5 + 0.04);
+      const chimP = rpt(w * 0.24, eaveY + h * 0.32, -d * 0.14);
+      base.addBox(doorP[0], doorP[1], doorP[2], 0.78, 1.44, 0.12, woodCol, rotY);
+      glow.addBox(winL[0], winL[1], winL[2], 0.56, 0.56, 0.08, winCol, rotY);
+      glow.addBox(winR[0], winR[1], winR[2], 0.56, 0.56, 0.08, winCol, rotY);
+      base.addBox(chimP[0], chimP[1], chimP[2], 0.48, h * 0.62, 0.48, shadeColor(wallCol, 0.78), rotY);
       break;
     }
     case 'lighthouse':
@@ -966,6 +994,7 @@ function main() {
   fs.writeFileSync(catalogPath, JSON.stringify(catalog, null, 2));
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+if (isMain) {
   main();
 }

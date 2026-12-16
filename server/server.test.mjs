@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import * as ai from './ai.mjs';
 import * as blender from './blender.mjs';
-import { analyzeRegionScale, generateRegion } from './region.mjs';
+import { BLENDER_URLS, installPortableBlender } from './install-blender.mjs';
+import { analyzeRegionScale, critiqueRegion, generateRegion } from './region.mjs';
 
 test('ai.buildRequest supports OpenAI, Anthropic, and Gemini API formats with thinking & token limits', () => {
   const openai = ai.buildRequest(
@@ -65,10 +66,16 @@ test('ai.extractJson strips <think> blocks and markdown fences, and validateBase
   assert.throws(() => ai.validateBaseUrl('file:///etc/passwd'), /http 或 https/);
 });
 
-test('built-in 3D CLI is always available without external blender.exe and builds valid GLB files', async () => {
+test('3D model engine reports real Blender CLI or built-in Node fallback honestly and builds valid GLB files', async () => {
   const info = blender.status();
   assert.equal(info.available, true);
-  assert.equal(info.path, 'built-in');
+  if (info.realBlender) {
+    assert.equal(info.engine, 'blender-cli');
+    assert.ok(info.realPath.toLowerCase().includes('blender'));
+  } else {
+    assert.equal(info.path, 'built-in');
+    assert.equal(info.engine, 'builtin-node');
+  }
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mist-glb-test-'));
   try {
@@ -88,6 +95,8 @@ test('built-in 3D CLI is always available without external blender.exe and build
       tmpDir,
     );
     assert.equal(out.built.length, 1);
+    assert.equal(out.realBlender, info.realBlender);
+    assert.equal(out.engine, info.engine);
     assert.equal(out.built[0].label, '海角灯塔');
     assert.equal(typeof out.built[0].material?.roughness, 'number');
     assert.equal(out.built[0].source, 'blender');
@@ -172,4 +181,130 @@ test('Rainbow Lake wish generates enclosed rainbow lake basin, 3-tile extent, an
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('ai.buildRequest encodes multimodal base64 images cleanly for OpenAI, Anthropic, and Gemini', () => {
+  const sampleImg = 'data:image/jpeg;base64,' + 'A'.repeat(64);
+
+  const oa = ai.buildRequest(
+    { format: 'openai', base_url: 'https://api.example.com/v1', model: 'gpt-4o-mini', key: 'k' },
+    { user: 'inspect', images: [sampleImg], json: true },
+  );
+  assert.ok(Array.isArray(oa.body.messages[0].content));
+  assert.equal(oa.body.messages[0].content[1].type, 'image_url');
+  assert.equal(oa.body.messages[0].content[1].image_url.url, sampleImg);
+
+  const ant = ai.buildRequest(
+    { format: 'anthropic', base_url: 'https://api.anthropic.com/v1', model: 'claude-sonnet-4', key: 'k' },
+    { user: 'inspect', images: [sampleImg] },
+  );
+  assert.ok(Array.isArray(ant.body.messages[0].content));
+  assert.equal(ant.body.messages[0].content[0].type, 'image');
+  assert.equal(ant.body.messages[0].content[0].source.media_type, 'image/jpeg');
+
+  const gem = ai.buildRequest(
+    { format: 'gemini', base_url: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-2.5-flash', key: 'k' },
+    { user: 'inspect', images: [sampleImg], json: true },
+  );
+  assert.equal(gem.body.contents[0].parts[1].inlineData.mimeType, 'image/jpeg');
+});
+
+test('WorldClaw Scene Graph generator emits explicit stamps, layout, differentiated subtiles, and truthful engine status', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mist-scenegraph-test-'));
+  try {
+    const result = await generateRegion(
+      {
+        wish: '有灯塔、樱花村庄、石灯笼小路、瀑布和水晶洞窟的海湾',
+        seed: 77,
+        tile: { x: 4, z: -2 },
+        climate: { temp: 0.52, moist: 0.58, biome: 'ocean', land: 0.05, peak: 1 },
+        context: { neighbours: [], nearbyModels: [], player: { x: 0, z: 12 } },
+      },
+      { aiConfig: { enabled: false }, genDir: tmpDir, onStage: () => {} },
+    );
+
+    assert.equal(result.spec.extent, 3, 'composite multi-feature wish should plan 3 functional tiles');
+    assert.ok(Array.isArray(result.spec.stamps) && result.spec.stamps.length >= 2, 'main tile should have terrain stamps');
+    assert.ok(result.spec.stamps.some((s) => s.type === 'path'), 'should emit explicit gravel path stamp');
+    assert.ok(Array.isArray(result.spec.layout) && result.spec.layout.length >= 2, 'should emit explicit layout operations');
+    assert.ok(result.spec.layout.some((l) => l.op === 'hero_place' && l.model.includes('lighthouse')));
+    assert.ok(result.spec.layout.some((l) => l.op === 'cluster' && l.model.includes('cottage')));
+    assert.ok(result.spec.layout.some((l) => l.op === 'line_along' && l.model.includes('lantern')));
+
+    // Multi-tile functional zoning (differentiated subtiles with waterfall + crystal cave!)
+    assert.ok(Array.isArray(result.spec.subtiles) && result.spec.subtiles.length === 2, 'expected 2 differentiated subtiles');
+    const allStamps = [
+      ...(result.spec.stamps || []),
+      ...result.spec.subtiles.flatMap((st) => st.stamps || []),
+    ];
+    assert.ok(allStamps.some((s) => s.type === 'river_fall'), 'composite bay wish should emit a river_fall stamp');
+    assert.ok(allStamps.some((s) => s.type === 'cave' && s.crystal === true), 'composite bay wish should emit a crystal cave stamp');
+
+    // Honest 3D engine reporting (matches real Blender CLI if installed, else built-in Node fallback)
+    const activeInfo = blender.status();
+    assert.equal(result.summary.realBlender, activeInfo.realBlender);
+    assert.equal(result.summary.engine, activeInfo.engine);
+    assert.ok(result.summary.sceneGraph.stamps >= 4);
+
+    // Optional VLM critique cleanly skips when AI is disabled
+    const critique = await critiqueRegion(
+      { wish: '测试', spec: result.spec, images: [] },
+      { aiConfig: { enabled: false }, genDir: tmpDir },
+    );
+    assert.equal(critique.ok, true);
+    assert.equal(critique.skipped, true);
+
+    // Explicitly verify built-in Node 3D fallback cottage GLB roof slopes have strict upward outward normals
+    const nodeOut = await blender.buildModels(
+      {
+        models: [
+          {
+            id: 'node_cottage_check',
+            name: '木屋法线校验',
+            kind: 'detail',
+            parts: [{ type: 'house', at: [0, 0, 0], w: 3.8, d: 3.2, h: 2.7, color: '#f3ebdc', color2: '#c4523c' }],
+          },
+        ],
+      },
+      tmpDir,
+      { preferReal: false },
+    );
+    assert.equal(nodeOut.realBlender, false);
+    const glb = fs.readFileSync(path.join(tmpDir, 'node_cottage_check.glb'));
+    const jsonLen = glb.readUInt32LE(12);
+    const gltf = JSON.parse(glb.subarray(20, 20 + jsonLen).toString('utf8'));
+    const binStart = 20 + jsonLen + 8;
+    const prim = gltf.meshes[0].primitives[0];
+    const posAcc = gltf.accessors[prim.attributes.POSITION];
+    const nrmAcc = gltf.accessors[prim.attributes.NORMAL];
+    const posBv = gltf.bufferViews[posAcc.bufferView];
+    const nrmBv = gltf.bufferViews[nrmAcc.bufferView];
+    const posArr = new Float32Array(glb.buffer, glb.byteOffset + binStart + posBv.byteOffset, posAcc.count * 3);
+    const nrmArr = new Float32Array(glb.buffer, glb.byteOffset + binStart + nrmBv.byteOffset, nrmAcc.count * 3);
+    let roofVerts = 0;
+    let upwardRoofVerts = 0;
+    for (let i = 0; i < posAcc.count; i++) {
+      const y = posArr[i * 3 + 1];
+      const ny = nrmArr[i * 3 + 1];
+      if (y >= 2.9 && Math.abs(ny) > 0.15 && Math.abs(ny) < 0.95) {
+        roofVerts++;
+        if (ny > 0) upwardRoofVerts++;
+      }
+    }
+    assert.ok(roofVerts >= 18, `expected sloped roof vertices >= 18, got ${roofVerts}`);
+    assert.equal(upwardRoofVerts, roofVerts, `all cottage roof slopes must face outward/upward (${upwardRoofVerts}/${roofVerts})`);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('installPortableBlender exposes verified mirrors and detects installed portable Blender cleanly', async () => {
+  assert.ok(BLENDER_URLS.length >= 3, 'should provide at least 3 download mirrors');
+  const prog = [];
+  const res = await installPortableBlender({
+    onProgress: (p, d) => prog.push({ p, d }),
+  });
+  assert.equal(res.ok, true);
+  assert.ok(res.path && res.version, 'should report installed blender path and version');
+  assert.ok(prog.some((x) => x.p === 1), 'should emit 100% completion progress');
 });

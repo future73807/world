@@ -1,9 +1,10 @@
 /**
  * Client for the game's local server: AI endpoint configuration (OpenAI / Anthropic / Gemini),
- * built-in 3D model generator status, and region generation jobs.
+ * dual-engine 3D model generator status (Real Blender CLI vs Built-in Node 3D fallback),
+ * portable Blender one-click installer, and Scene Graph region generation + VLM critique jobs.
  * The server is the only process that touches API keys — keys never leave the server.
  */
-import type { BiomeId, TileSpec } from './world';
+import type { BiomeId, LayoutPlacement, TerrainStamp, TileSpec } from './world';
 import type { ModelEntry } from './assets';
 
 export type ApiFormat = 'openai' | 'anthropic' | 'gemini';
@@ -25,9 +26,26 @@ export interface AiInfo {
 
 export interface BlenderInfo {
   path: string;
+  realPath?: string;
   available: boolean;
+  realBlender: boolean;
+  embedded?: boolean;
+  engine: 'blender-cli' | 'builtin-node';
   version: string;
-  builtin?: boolean;
+  engineLabel: string;
+  portableDir?: string;
+  customPath?: string;
+  preferReal?: boolean;
+  autoInstall?: boolean;
+}
+
+export interface BlenderInstallInfo {
+  status: 'idle' | 'running' | 'done' | 'failed';
+  progress: number;
+  detail: string;
+  error: string;
+  autoTriggered?: boolean;
+  blender?: BlenderInfo;
 }
 
 export interface StatusInfo {
@@ -36,6 +54,7 @@ export interface StatusInfo {
   ai: AiInfo;
   allow_blender: boolean;
   blender: BlenderInfo;
+  blender_install?: BlenderInstallInfo;
   catalog: number;
   built: number;
   busy: boolean;
@@ -52,8 +71,29 @@ export interface RegionResult {
     sourceLabel: string;
     biome: BiomeId;
     blenderUsed: boolean;
+    engine?: 'blender-cli' | 'builtin-node';
+    realBlender?: boolean;
+    engineLabel?: string;
+    sceneGraph?: { stamps: number; layout: number; subtiles: number };
     notes: string[];
   };
+}
+
+export interface CritiquePatch {
+  addStamps?: TerrainStamp[];
+  moveLayout?: { index: number; at: [number, number] }[];
+  addLayout?: LayoutPlacement[];
+  removeLayoutIndices?: number[];
+}
+
+export interface CritiqueResult {
+  ok: boolean;
+  skipped: boolean;
+  reason?: string;
+  score?: number;
+  pass?: boolean;
+  feedback?: string;
+  patch?: CritiquePatch | null;
 }
 
 export interface JobInfo {
@@ -115,8 +155,14 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
 export const aiApi = {
   status: () => call<StatusInfo>('GET', '/api/status'),
   saveConfig: (patch: AiConfigPatch) => call<StatusInfo>('PUT', '/api/ai/config', patch),
+  saveBlenderConfig: (patch: { path?: string; preferReal?: boolean; autoInstall?: boolean }) => call<StatusInfo>('PUT', '/api/blender/config', patch),
+  startBlenderInstall: () => call<BlenderInstallInfo>('POST', '/api/blender/install'),
+  blenderInstallStatus: () => call<BlenderInstallInfo>('GET', '/api/blender/install'),
+  cancelBlenderInstall: () => call<{ ok: boolean }>('DELETE', '/api/blender/install'),
   test: () => call<{ ok: boolean; model: string; latency_ms: number; message: string }>('POST', '/api/ai/test'),
   startRegion: (payload: RegionPayload) => call<{ job: { id: string } }>('POST', '/api/jobs/region', payload),
+  critiqueRegion: (payload: { wish: string; spec: TileSpec; images: string[]; refereeReport?: unknown }) =>
+    call<CritiqueResult>('POST', '/api/jobs/region/critique', payload),
   job: (id: string) => call<JobInfo>('GET', `/api/jobs/${encodeURIComponent(id)}`),
   cancel: (id: string) => call<{ ok: boolean }>('DELETE', `/api/jobs/${encodeURIComponent(id)}`),
 };

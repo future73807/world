@@ -41,8 +41,23 @@ export function normalizeThinking(t) {
   return SUPPORTED_THINKING.includes(v) ? v : 'auto';
 }
 
+function parseImageData(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  const m = s.match(/^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=\s]+)$/i);
+  if (m) {
+    const mime = m[1].toLowerCase();
+    const data = m[2].replace(/\s+/g, '');
+    return { mime, data, dataUrl: `data:${mime};base64,${data}` };
+  }
+  const clean = s.replace(/\s+/g, '');
+  if (clean.length < 32) return null;
+  return { mime: 'image/jpeg', data: clean, dataUrl: `data:image/jpeg;base64,${clean}` };
+}
+
 /**
  * Builds the HTTP request URL, headers, and JSON body for any of the 3 supported formats.
+ * Supports optional multimodal `images` (base64 JPEG/PNG or data URLs) for VLM critique.
  * Exported as pure logic for unit testing.
  */
 export function buildRequest(cfg, opts) {
@@ -53,18 +68,28 @@ export function buildRequest(cfg, opts) {
   if (!model) throw new Error('未填写模型 ID');
   if (!key) throw new Error('未填写 API Key');
 
-  const { system = '', user = '', maxTokens, temperature = 0.45, json = false } = opts;
+  const { system = '', user = '', images = [], maxTokens, temperature = 0.45, json = false } = opts;
+  const parsedImages = Array.isArray(images) ? images.slice(0, 4).map(parseImageData).filter(Boolean) : [];
   const thinking = normalizeThinking(cfg.thinking);
   const configuredOut = Math.max(256, Math.min(262144, Number(cfg.max_output_tokens) || 8192));
   const outLimit = Math.min(configuredOut, Math.max(256, Number(maxTokens) || configuredOut));
 
   if (format === 'anthropic') {
     const endpoint = base.endsWith('/messages') ? base : `${base}/messages`;
+    const userContent = parsedImages.length
+      ? [
+          ...parsedImages.map((im) => ({
+            type: 'image',
+            source: { type: 'base64', media_type: im.mime, data: im.data },
+          })),
+          { type: 'text', text: user },
+        ]
+      : user;
     const body = {
       model,
       max_tokens: outLimit,
       system: system || undefined,
-      messages: [{ role: 'user', content: user }],
+      messages: [{ role: 'user', content: userContent }],
     };
     if (thinking !== 'off' && thinking !== 'auto') {
       const budgetMap = { low: 1024, medium: 2048, high: 4096 };
@@ -103,9 +128,13 @@ export function buildRequest(cfg, opts) {
       const b = { low: 1024, medium: 2048, high: 4096 }[thinking];
       generationConfig.thinkingConfig = { thinkingBudget: b };
     }
+    const parts = [{ text: user }];
+    for (const im of parsedImages) {
+      parts.push({ inlineData: { mimeType: im.mime, data: im.data } });
+    }
     const body = {
       ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
-      contents: [{ role: 'user', parts: [{ text: user }] }],
+      contents: [{ role: 'user', parts }],
       generationConfig,
     };
     return {
@@ -120,7 +149,16 @@ export function buildRequest(cfg, opts) {
   const endpoint = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
   const messages = [];
   if (system) messages.push({ role: 'system', content: system });
-  messages.push({ role: 'user', content: user });
+  const userContent = parsedImages.length
+    ? [
+        { type: 'text', text: user },
+        ...parsedImages.map((im) => ({
+          type: 'image_url',
+          image_url: { url: im.dataUrl, detail: 'low' },
+        })),
+      ]
+    : user;
+  messages.push({ role: 'user', content: userContent });
   const body = {
     model,
     messages,

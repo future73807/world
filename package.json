@@ -10,6 +10,7 @@
     "dev": "node app/scripts/dev.mjs",
     "build": "npm run build --workspace=mist-isles",
     "start": "node server/index.mjs --static app/dist",
+    "blender:install": "node server/install-blender.mjs",
     "lint": "npm run typecheck --workspace=mist-isles",
     "typecheck": "npm run typecheck --workspace=mist-isles"
   },

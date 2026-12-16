@@ -1,8 +1,10 @@
 /**
  * Local backend for Mist Isles:
- *  - Stores AI model configuration (format, base_url, model, key, thinking, context limits)
- *    strictly server-side in gitignored `runtime/secrets.json` (plus `process.env.AI_API_KEY` fallback).
- *  - Runs 3-layer region creation jobs (Terrain -> Catalog Prefabs -> Built-in 3D CLI).
+ *  - Stores AI model configuration and optional Blender CLI settings strictly server-side
+ *    in gitignored `runtime/secrets.json` (plus `process.env.AI_API_KEY` fallback).
+ *  - Runs 3-layer Scene Graph region creation jobs (Terrain Stamps & Subtiles -> Layout -> Real/Built-in 3D CLI).
+ *  - Supports one-click project-embedded portable Blender 4.3 LTS installation into `tools/blender/`.
+ *  - Supports optional VLM Vision-in-the-Loop critique (`POST /api/jobs/region/critique`).
  *  - Serves generated `.glb` models from `/generated/<id>.glb`.
  */
 import http from 'node:http';
@@ -11,13 +13,32 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as ai from './ai.mjs';
 import * as blender from './blender.mjs';
-import { generateRegion, loadCatalog } from './region.mjs';
+import { installPortableBlender } from './install-blender.mjs';
+import { critiqueRegion, generateRegion, loadCatalog } from './region.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RUNTIME = path.join(ROOT, 'runtime');
 const SECRETS_FILE = path.join(RUNTIME, 'secrets.json');
 const GEN_DIR = path.join(RUNTIME, 'generated');
-const PORT = Number(process.env.MIST_SERVER_PORT || 8787);
+const staticArgIdx = process.argv.indexOf('--static');
+const STATIC_DIR = staticArgIdx >= 0 && process.argv[staticArgIdx + 1] ? path.resolve(process.cwd(), process.argv[staticArgIdx + 1]) : null;
+const PORT = Number(process.env.MIST_SERVER_PORT || process.env.API_PORT || (STATIC_DIR ? process.env.PORT || 3000 : 8787));
+
+const STATIC_MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.glb': 'model/gltf-binary',
+  '.woff2': 'font/woff2',
+  '.ico': 'image/x-icon',
+};
 
 fs.mkdirSync(GEN_DIR, { recursive: true });
 
@@ -34,6 +55,11 @@ const DEFAULT_CONFIG = {
     max_input_tokens: 1000000,
     max_output_tokens: 128000,
     probe: null,
+  },
+  blender: {
+    path: '',
+    preferReal: true,
+    autoInstall: true,
   },
 };
 
@@ -56,7 +82,13 @@ function readConfig() {
     max_output_tokens: Math.max(256, Math.min(262_144, Number(srcAi.max_output_tokens) || DEFAULT_CONFIG.ai.max_output_tokens)),
     key: srcAi.key || process.env.AI_API_KEY || '',
   };
-  return { ai: mergedAi };
+  const srcBlender = stored.blender || {};
+  const mergedBlender = {
+    path: typeof srcBlender.path === 'string' ? srcBlender.path.trim() : '',
+    preferReal: srcBlender.preferReal !== false,
+    autoInstall: srcBlender.autoInstall !== false,
+  };
+  return { ai: mergedAi, blender: mergedBlender };
 }
 
 function writeConfig(cfg) {
@@ -80,35 +112,135 @@ function publicAi(a) {
   };
 }
 
-// --------------------------------------------------------------------------- jobs
+// --------------------------------------------------------------------------- jobs & portable installer state
 
 const jobs = new Map();
 let activeJobId = null;
 
+let blenderInstall = {
+  status: 'idle', // 'idle' | 'running' | 'done' | 'failed'
+  progress: 0,
+  detail: '',
+  error: '',
+  autoTriggered: false,
+};
+let blenderInstallCtl = null;
+
+function triggerPortableBlenderInstall(initialDetail, autoTriggered = false) {
+  if (blenderInstall.status === 'running') return { ...blenderInstall };
+  const ctl = new AbortController();
+  blenderInstallCtl = ctl;
+  blenderInstall = {
+    status: 'running',
+    progress: 0.02,
+    detail: initialDetail || '正在准备下载 Blender 4.3.2 便携版…',
+    error: '',
+    autoTriggered,
+  };
+  let lastLoggedPct = -1;
+  installPortableBlender({
+    signal: ctl.signal,
+    onProgress(pct, detail) {
+      if (blenderInstallCtl !== ctl || ctl.signal.aborted) return;
+      const clamped = Math.max(0, Math.min(1, Number(pct) || 0));
+      blenderInstall = {
+        ...blenderInstall,
+        progress: clamped,
+        detail: String(detail || ''),
+      };
+      const bucket = Math.floor(clamped * 10);
+      if (bucket > lastLoggedPct) {
+        lastLoggedPct = bucket;
+        console.log(`[blender-install] ${Math.round(clamped * 100)}% ${detail}`);
+      }
+    },
+  })
+    .then((r) => {
+      if (blenderInstallCtl !== ctl) return;
+      blenderInstallCtl = null;
+      blender.clearProbeCache();
+      blenderInstall = {
+        status: 'done',
+        progress: 1,
+        detail: `已就绪：${r.version}`,
+        error: '',
+        autoTriggered,
+      };
+      console.log(`[blender-install] Ready: ${r.version} at ${r.path}`);
+    })
+    .catch((err) => {
+      if (blenderInstallCtl !== ctl) return;
+      blenderInstallCtl = null;
+      const msg = err?.message || String(err);
+      if (ctl.signal.aborted || /已取消/.test(msg)) {
+        blenderInstall = {
+          status: 'idle',
+          progress: 0,
+          detail: '',
+          error: '',
+          autoTriggered: false,
+        };
+        console.log('[blender-install] Cancelled by user');
+        return;
+      }
+      blenderInstall = {
+        status: 'failed',
+        progress: 0,
+        detail: msg,
+        error: msg,
+        autoTriggered,
+      };
+      console.warn(`[blender-install] Failed: ${msg}`);
+    });
+  return { ...blenderInstall };
+}
+
+function cancelPortableBlenderInstall() {
+  if (blenderInstallCtl) {
+    const ctl = blenderInstallCtl;
+    blenderInstallCtl = null;
+    ctl.abort();
+  }
+  blenderInstall = {
+    status: 'idle',
+    progress: 0,
+    detail: '',
+    error: '',
+    autoTriggered: false,
+  };
+  return { ok: true, ...blenderInstall };
+}
+
 function statusPayload() {
   const cfg = readConfig();
   const cat = loadCatalog(GEN_DIR);
-  const b = blender.status();
+  const b = blender.status(cfg.blender.path);
   const configured = !!(cfg.ai.enabled && cfg.ai.base_url && cfg.ai.model && cfg.ai.key);
   return {
     ok: true,
     configured,
     ai: publicAi(cfg.ai),
     allow_blender: true,
-    blender: b,
+    blender: {
+      ...b,
+      customPath: cfg.blender.path,
+      preferReal: cfg.blender.preferReal,
+      autoInstall: cfg.blender.autoInstall,
+    },
+    blender_install: { ...blenderInstall },
     catalog: Object.keys(cat.base).length,
     built: Object.keys(cat.extra).length,
     busy: activeJobId !== null,
   };
 }
 
-function readJson(req) {
+function readJson(req, maxBytes = 6 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
     req.on('data', (c) => {
       total += c.length;
-      if (total > 2 * 1024 * 1024) {
+      if (total > maxBytes) {
         reject(new Error('请求体过大'));
         req.destroy();
         return;
@@ -162,7 +294,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (method === 'PUT' && p === '/api/ai/config') {
-      const body = await readJson(req);
+      const body = await readJson(req, 512 * 1024);
       const cfg = readConfig();
       const a = cfg.ai;
       if (body.format !== undefined) a.format = ai.normalizeFormat(body.format);
@@ -187,6 +319,42 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, statusPayload());
     }
 
+    if (method === 'PUT' && p === '/api/blender/config') {
+      const body = await readJson(req, 64 * 1024);
+      const cfg = readConfig();
+      if (body.path !== undefined) {
+        cfg.blender.path = String(body.path || '').trim().slice(0, 300);
+      }
+      if (body.preferReal !== undefined) {
+        cfg.blender.preferReal = !!body.preferReal;
+      }
+      if (body.autoInstall !== undefined) {
+        cfg.blender.autoInstall = !!body.autoInstall;
+      }
+      writeConfig(cfg);
+      blender.clearProbeCache();
+      return sendJson(res, 200, statusPayload());
+    }
+
+    if (method === 'GET' && p === '/api/blender/install') {
+      return sendJson(res, 200, {
+        ...blenderInstall,
+        blender: blender.status(readConfig().blender.path),
+      });
+    }
+
+    if (method === 'POST' && p === '/api/blender/install') {
+      if (blenderInstall.status === 'running') {
+        return sendJson(res, 200, { ...blenderInstall });
+      }
+      const st = triggerPortableBlenderInstall('正在准备下载 Blender 4.3.2 便携版…', false);
+      return sendJson(res, 202, st);
+    }
+
+    if (method === 'DELETE' && p === '/api/blender/install') {
+      return sendJson(res, 200, cancelPortableBlenderInstall());
+    }
+
     if (method === 'POST' && p === '/api/ai/test') {
       const cfg = readConfig();
       try {
@@ -202,9 +370,16 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    if (method === 'POST' && p === '/api/jobs/region/critique') {
+      const payload = await readJson(req, 6 * 1024 * 1024);
+      const cfg = readConfig();
+      const result = await critiqueRegion(payload, { aiConfig: cfg.ai, genDir: GEN_DIR });
+      return sendJson(res, 200, result);
+    }
+
     if (method === 'POST' && p === '/api/jobs/region') {
       if (activeJobId) return sendJson(res, 409, { error: '已有区域正在生成中，请稍候' });
-      const payload = await readJson(req);
+      const payload = await readJson(req, 1024 * 1024);
       if (!payload || !payload.tile || !Number.isFinite(payload.tile.x) || !Number.isFinite(payload.tile.z)) {
         return sendJson(res, 400, { error: '缺少有效的目标区域坐标' });
       }
@@ -214,7 +389,7 @@ const server = http.createServer(async (req, res) => {
         id,
         status: 'running',
         stage: 'terrain_plan',
-        detail: '正在准备分层创造…',
+        detail: '正在准备空间场景图创造…',
         progress: 0.06,
         startedAt: Date.now(),
         ctl,
@@ -225,6 +400,7 @@ const server = http.createServer(async (req, res) => {
       const cfg = readConfig();
       generateRegion(payload, {
         aiConfig: cfg.ai,
+        blenderConfig: cfg.blender,
         genDir: GEN_DIR,
         signal: ctl.signal,
         onStage(stage, detail, progress) {
@@ -278,12 +454,41 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true });
     }
 
+    if (STATIC_DIR && (method === 'GET' || method === 'HEAD') && !p.startsWith('/api/')) {
+      const rel = decodeURIComponent(p === '/' ? '/index.html' : p).replace(/^\/+/, '');
+      const candidate = path.resolve(STATIC_DIR, rel);
+      const safe = candidate.startsWith(STATIC_DIR + path.sep) || candidate === STATIC_DIR;
+      let target = safe && fs.existsSync(candidate) && fs.statSync(candidate).isFile() ? candidate : null;
+      if (!target && !path.extname(rel)) {
+        const idx = path.join(STATIC_DIR, 'index.html');
+        if (fs.existsSync(idx)) target = idx;
+      }
+      if (target) {
+        const ext = path.extname(target).toLowerCase();
+        res.writeHead(200, { 'Content-Type': STATIC_MIME[ext] || 'application/octet-stream' });
+        if (method === 'HEAD') res.end();
+        else fs.createReadStream(target).pipe(res);
+        return;
+      }
+    }
+
     sendJson(res, 404, { error: 'Not found' });
   } catch (e) {
     sendJson(res, 400, { error: e?.message || String(e) });
   }
 });
 
+server.on('error', (err) => {
+  if (err?.code === 'EADDRINUSE') {
+    console.error(`[server] 端口 ${PORT} 已被占用，请先关闭已运行的 Mist Isles 服务或设置 API_PORT/PORT 环境变量。`);
+  } else {
+    console.error(`[server] 启动失败：${err?.message || err}`);
+  }
+  process.exit(1);
+});
+
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`[server] Mist Isles API listening on http://127.0.0.1:${PORT} (built-in 3D CLI ready)`);
+  const cfg = readConfig();
+  const b = blender.status(cfg.blender.path);
+  console.log(`[server] Mist Isles ${STATIC_DIR ? 'app + ' : ''}API listening on http://127.0.0.1:${PORT} (3D engine: ${b.engineLabel})`);
 });

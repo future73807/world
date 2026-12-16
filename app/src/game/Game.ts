@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { IslandField, DEFAULT_WORLD, worldWithSeed, WorldSettings, TILE, CHUNK, FrontierTile, TileState, TileSpec, SavedWorld, tileBounds, tileOf, connectTiles } from './world';
+import { IslandField, DEFAULT_WORLD, worldWithSeed, WorldSettings, TILE, STAMP_LOCAL_SCALE, CHUNK, FrontierTile, TileState, TileSpec, SavedWorld, tileBounds, tileOf, connectTiles } from './world';
 import {
   mapPainter,
   MapPainter,
@@ -12,17 +12,23 @@ import {
   buildLavaPool,
   terrainMaterial,
   coastOutward,
+  setTerrainWeather,
 } from './terrain';
-import { buildSky, buildMistAlong, updateMistRing, setMistOpacity, buildFormingMist, updateFormingMist, MistStation } from './env';
+import { buildMistAlong, updateMistRing, setMistOpacity, tintMistGroup, buildFormingMist, updateFormingMist, MistStation } from './env';
 import { DayNightSky, sampleDayNight, formatClock } from './daynight';
-import { compassName } from './biomes';
+import { compassName, type BiomeWeights } from './biomes';
 import { Water } from './water';
 import { SwimFx } from './swimfx';
 import { UnderwaterWorld } from './underwater';
+import { HydrologyField, HydrologyWorld } from './hydrology';
+import { CaveField, CaveWorld } from './caves';
+import { WeatherSystem, WEATHER_LABELS, type WeatherMode, type WeatherSnapshot } from './weather';
+import { AmbientFaunaWorld } from './ambientFauna';
 import { AssetLibrary, ModelEntry, setPropUnderwaterState } from './assets';
 import { PropSet, PropRenderer, scatterTile, scatterUnderwater, UNDERWATER_TILE_KEY, PropInstance, Avoid } from './props';
 import { revealTile } from './reveal';
-import { aiApi, sleep, RegionPayload, RegionResult } from './aiClient';
+import { resolveTileLayout, type ModelFootprint, type RefereeReport } from './spatialReferee';
+import { aiApi, sleep, RegionPayload, RegionResult, type CritiquePatch } from './aiClient';
 import { PAL, SUN_DIR } from './palette';
 import { Player } from './player';
 import { lerp } from '../lib/noise';
@@ -60,6 +66,14 @@ export interface GameTick {
   dayPhase: string;
   /** whether the day-night cycle is paused */
   dayPaused: boolean;
+  /** current region/biome display name */
+  regionName: string;
+  /** active weather control mode ('auto' or forced weather kind) */
+  weatherMode: WeatherMode;
+  /** localized active weather / micro-climate label */
+  weatherLabel: string;
+  /** true while exploring inside a 3D cave */
+  insideCave: boolean;
 }
 
 /** Life cycle of one E-key or map-click region generation. */
@@ -72,7 +86,20 @@ export interface GenState {
   tile: { x: number; z: number } | null;
   cancelled: boolean;
   error: string | null;
-  lastResult: { name: string; sourceLabel: string; blenderUsed: boolean; models: number } | null;
+  lastResult: {
+    name: string;
+    tile?: { x: number; z: number };
+    sourceLabel: string;
+    blenderUsed: boolean;
+    engineLabel?: string;
+    realBlender?: boolean;
+    models: number;
+    extent?: number;
+    stamps?: number;
+    layoutCount?: number;
+    refereeFixes?: number;
+    vlmFeedback?: string;
+  } | null;
 }
 
 const SPAWN = new THREE.Vector3(0, 0, 12);
@@ -142,6 +169,33 @@ export class Game {
   private tileFrameOn = false;
   private lava: THREE.Mesh[] = [];
   private terrainMat = terrainMaterial();
+  private hydrologyField = new HydrologyField();
+  private hydrologyWorld = new HydrologyWorld();
+  private caveField = new CaveField();
+  private caveWorld = new CaveWorld();
+  private weatherSystem = new WeatherSystem();
+  private ambientFauna = new AmbientFaunaWorld();
+  private lastWeather: WeatherSnapshot = {
+    mode: 'auto',
+    kind: 'clear',
+    label: WEATHER_LABELS.clear,
+    microClimate: 'normal',
+    intensity: 0,
+    wetness: 0,
+    snowCover: 0,
+    rainAmount: 0,
+    snowAmount: 0,
+    stormAmount: 0,
+    mistAmount: 0,
+    windStrength: 0.15,
+    lightningFlash: 0,
+  };
+  private _weatherBiomes: BiomeWeights = {
+    snow: 0, desert: 0, swamp: 0, forest: 0, meadow: 0, volcanic: 0, taiga: 0,
+    jungle: 0, badlands: 0, tundra: 0, highland: 0, glacier: 0,
+  };
+  /** world-anchored gentle prompt when near a friendly animal or firefly cluster */
+  wildlifePrompt = { x: 0, y: 0, visible: false, label: '' };
   /** terrain meshes condensing out of the mist */
   private reveals: { mat: THREE.MeshStandardMaterial; t: number; dur: number; mesh: THREE.Mesh }[] = [];
 
@@ -170,6 +224,8 @@ export class Game {
   private hemi!: THREE.HemisphereLight;
   private fillLight!: THREE.DirectionalLight;
   private rimLight!: THREE.DirectionalLight;
+  private mistTintScratchA = new THREE.Color();
+  private mistTintScratchB = new THREE.Color();
   private daySky!: DayNightSky;
   /** 0..1 normalized 24h cycle (0.42 = ~10:05 bright morning) */
   dayTime = 0.42;
@@ -193,6 +249,7 @@ export class Game {
     cameraDistance: 7.4,
     movementAssist: false,
     coneDeg: 60,
+    vlmCritique: true,
   };
   fpsCap = 0;
   readonly isSoftwareGl: boolean;
@@ -281,6 +338,70 @@ export class Game {
         this.propRenderer.update(spot.x, spot.z, true);
         return spot;
       },
+      worldSummary: () => ({
+        rivers: this.hydrologyField.rivers.length,
+        waterfalls: this.hydrologyField.waterfalls.length,
+        caves: this.caveField.caves.map((c) => ({ id: c.id, name: c.name, theme: c.theme, mouth: [c.mouthX, c.mouthY, c.mouthZ], hall: [c.hallX, c.hallY, c.hallZ] })),
+        weather: this.lastWeather,
+        underwater: this.underwaterWorld.summary,
+        faunaCount: this.propRenderer.faunaPositions().length,
+      }),
+      frameWaterfall: (idx = 0) => {
+        const wf = this.hydrologyField.waterfalls[idx] ?? this.hydrologyField.waterfalls[0];
+        if (!wf || !this.player || !this.cam) return null;
+        // Stand slightly off to the side of the downstream bank so player & full cascade frame cleanly
+        const rx = -wf.dirZ;
+        const rz = wf.dirX;
+        const px = wf.botX + wf.dirX * (wf.poolRadius + 3.6) + rx * 2.2;
+        const pz = wf.botZ + wf.dirZ * (wf.poolRadius + 3.6) + rz * 2.2;
+        const py = Math.max(0.25, this.field.height(px, pz));
+        this.player.pos.set(px, py, pz);
+        this.player.inWater = false;
+        this.player.grounded = true;
+        this.player.verticalVel = 0;
+        this.player.group.position.copy(this.player.pos);
+        const lookYaw = Math.atan2(px - wf.topX, pz - wf.topZ);
+        this.cam.frame(lookYaw, 0.24, 8.2);
+        this.cam.snap(this.player.pos);
+        this.propRenderer.update(px, pz, true);
+        return wf;
+      },
+      frameCave: (idx = 0, inside = false) => {
+        const c = this.caveField.caves[idx] ?? this.caveField.caves[0];
+        if (!c || !this.player || !this.cam) return null;
+        const px = inside ? c.hallX - c.inDirX * 1.4 : c.mouthX - c.inDirX * 5.2;
+        const pz = inside ? c.hallZ - c.inDirZ * 1.4 : c.mouthZ - c.inDirZ * 5.2;
+        const py = inside ? c.hallY : this.field.height(px, pz);
+        this.player.pos.set(px, py, pz);
+        this.player.inWater = false;
+        this.player.grounded = true;
+        this.player.verticalVel = 0;
+        this.player.group.position.copy(this.player.pos);
+        const yaw = Math.atan2(-c.inDirX, -c.inDirZ);
+        this.cam.frame(yaw, inside ? 0.1 : 0.2, inside ? 4.4 : 7.0);
+        this.cam.snap(this.player.pos);
+        this.propRenderer.update(px, pz, true);
+        return c;
+      },
+      frameCrab: () => {
+        const spot = this.ambientFauna.sampleCrabSpot();
+        if (!spot || !this.player || !this.cam) return null;
+        // Place slime 3.1 BU away (outside the 2.8 BU crab flee trigger) and frame the crab cleanly in view
+        const px = spot.x + 2.2;
+        const pz = spot.z + 2.2;
+        this.player.pos.set(px, Math.max(0.2, this.field.height(px, pz)), pz);
+        this.player.group.position.copy(this.player.pos);
+        const lookYaw = Math.atan2(px - spot.x, pz - spot.z);
+        this.cam.frame(lookYaw, 0.28, 3.8);
+        this.cam.snap(new THREE.Vector3(spot.x, spot.y + 0.15, spot.z));
+        this.propRenderer.update(spot.x, spot.z, true);
+        return spot;
+      },
+      setWeather: (mode: WeatherMode) => {
+        this.setWeatherMode(mode);
+        return this.lastWeather;
+      },
+      greetWildlife: () => this.greetWildlife(),
     };
 
     const isSoftwareGl = (() => {
@@ -521,6 +642,33 @@ export class Game {
     this.spawn = spawn;
     connectTiles(this.field, spawn.x, spawn.z);
 
+    // Plan deterministic highland rivers, waterfalls & walkable 3D hillside caves BEFORE chunk meshing
+    this.field.setHydrology(null);
+    this.field.setCaves(null);
+    this.hydrologyField.plan(this.field.list(), (x, z) => this.field.rawHeight(x, z), this.world.seed);
+    this.field.setHydrology(this.hydrologyField);
+    this.caveField.plan(
+      this.field.list(),
+      (x, z) => this.field.height(x, z),
+      (x, z) => this.field.slope(x, z),
+      this.world.seed,
+    );
+    this.field.setCaves(this.caveField);
+    // Restore any prompt-authored river_fall & cave stamps saved on tiles
+    this.applyDynamicStampsForTiles(this.field.list(), false);
+    const tmpColArr = new Float32Array(3);
+    const groundColorFn = (x: number, z: number, h: number) => {
+      this.field.groundColor(x, z, h, 0.9, tmpColArr);
+      return new THREE.Color().setRGB(tmpColArr[0], tmpColArr[1], tmpColArr[2], THREE.LinearSRGBColorSpace);
+    };
+    this.hydrologyWorld.rebuild(this.hydrologyField, this.world.seed, (x, z) => this.field.height(x, z), groundColorFn);
+    this.caveWorld.rebuild(this.caveField, this.world.seed, (x, z) => this.field.height(x, z), groundColorFn);
+    this.ambientFauna.rebuild(this.field, this.caveField, this.world.seed);
+    this.addPart(this.hydrologyWorld.group);
+    this.addPart(this.caveWorld.group);
+    this.addPart(this.ambientFauna.group);
+    if (!this.weatherSystem.group.parent) this.scene.add(this.weatherSystem.group);
+
     // terrain chunks built smoothly in stages (including coastal seabed for diving)
     say(0.38, `已载入 ${loaded} 个生态模型${restored ? `（含 ${restored} 个定制建筑）` : ''}，正在雕塑山峰、火山与海岸…`);
     await beat();
@@ -551,8 +699,10 @@ export class Game {
     if (this.player) this.scene.remove(this.player.group);
     this.player = new Player(this.field, spawn);
     this.player.boundaryRadius = 1e5;
+    this.player.caveQuery = (x, y, z, r) => this.caveField.sampleInterior(x, y, z, r);
     this.scene.add(this.player.group);
     this.cam = new ThirdPersonCamera(this.field, this.camera);
+    this.cam.caveQuery = (x, y, z, r) => this.caveField.sampleInterior(x, y, z, r);
     this.applyCameraSettings();
     if (opening) {
       this.placeOpeningEye(this.player.pos);
@@ -561,6 +711,7 @@ export class Game {
     this.cam.snap(this.player.pos);
     if (this.camPreset === 'wide') this.cam.frame(Math.PI * 0.86, 0.34, 13.2);
     else if (this.camPreset === 'low') this.cam.frame(Math.PI, 0.06, 5.2);
+    else if (this.camPreset === 'sky') this.cam.frame(Math.PI * 0.85, -0.06, 5.8);
     else if (this.camPreset === 'high') this.cam.frame(Math.PI * 0.94, 0.72, 11.5);
 
     say(0.72, '正在种下森林、野花、珊瑚礁与海底海草…');
@@ -572,11 +723,34 @@ export class Game {
     this.propRenderer.update(this.player.pos.x, this.player.pos.z, true);
     this.updateDayNight(0);
 
-    // Bake the world map in yielded slices during loading so the circular minimap
-    // shows rich multi-biome terrain immediately when the marshmallow clouds part
-    this.minimapSpan = WORLD_SPAN;
+    // Optional URL inspection query params (?spot=waterfall|cave|cave_inside|animal&weather=snow|rain|storm|mist&time=night|dusk)
+    if (typeof location !== 'undefined') {
+      const qs = new URLSearchParams(location.search);
+      const qWeather = qs.get('weather') as WeatherMode | null;
+      if (qWeather && ['clear', 'rain', 'snow', 'storm', 'mist'].includes(qWeather)) {
+        this.weatherSystem.setMode(qWeather, true);
+      }
+      const qTime = qs.get('time');
+      if (qTime === 'night') this.setDayTime(0.94);
+      else if (qTime === 'dusk') this.setDayTime(0.76);
+      else if (qTime === 'dawn') this.setDayTime(0.26);
+      else if (qTime === 'noon') this.setDayTime(0.50);
+      const qSpot = qs.get('spot');
+      if (qSpot) {
+        this.veil = 0;
+        const insp = (window as unknown as { __inspect?: Record<string, (...a: unknown[]) => unknown> }).__inspect;
+        if (qSpot === 'waterfall') insp?.frameWaterfall?.(0);
+        else if (qSpot === 'cave') insp?.frameCave?.(0, false);
+        else if (qSpot === 'cave_inside') insp?.frameCave?.(0, true);
+        else if (qSpot === 'animal') insp?.frameAnimal?.('cc0_deer');
+        else if (qSpot === 'crab') insp?.frameCrab?.();
+      }
+    }
+
+    // Bake the world map sized dynamically to ALL loaded tiles (+ generous coastal margin so nothing clips)
+    this.minimapSpan = this.computeWorldMapSpan();
     this.minimap = null;
-    this.mapBake = mapPainter(this.field, 512, this.minimapSpan, 0, 0, true);
+    this.mapBake = mapPainter(this.field, this.mapBakeSize(), this.minimapSpan, 0, 0, true);
     say(0.95, '正在绘制海图与流动云雾…');
     while (this.mapBake && !this.disposed) {
       if (this.mapBake.step(128)) {
@@ -662,19 +836,123 @@ export class Game {
     if (!instant) setMistOpacity(g, 0);
   }
 
-  private plantTile(tile: TileState, avoid: Avoid[]): PropInstance[] {
+  /** Applies `river_fall` and `cave` terrain stamps from tiles onto HydrologyField & CaveField. */
+  private applyDynamicStampsForTiles(tiles: TileState[], rebuildVisuals = true): boolean {
+    let riverAdded = false;
+    let caveAdded = false;
+    for (const t of tiles) {
+      const stamps = t.spec.stamps;
+      if (!stamps || !stamps.length) continue;
+      const cx = t.x * TILE;
+      const cz = t.z * TILE;
+      for (const s of stamps) {
+        if (s.type === 'river_fall') {
+          const ok = this.hydrologyField.addRiverStamp(
+            cx + s.from[0] * STAMP_LOCAL_SCALE,
+            cz + s.from[1] * STAMP_LOCAL_SCALE,
+            cx + s.to[0] * STAMP_LOCAL_SCALE,
+            cz + s.to[1] * STAMP_LOCAL_SCALE,
+            s.width,
+            s.cliffDrop ?? 5.2,
+            (x, z) => this.field.rawHeight(x, z),
+          );
+          if (ok) riverAdded = true;
+        } else if (s.type === 'cave') {
+          const ok = this.caveField.addCaveStamp(
+            cx + s.x * STAMP_LOCAL_SCALE,
+            cz + s.z * STAMP_LOCAL_SCALE,
+            s.dir[0],
+            s.dir[1],
+            s.length,
+            s.radius,
+            !!s.crystal,
+            (x, z) => this.field.height(x, z),
+            t.biome,
+          );
+          if (ok) caveAdded = true;
+        }
+      }
+    }
+    if (rebuildVisuals && (riverAdded || caveAdded)) {
+      const tmpColArr = new Float32Array(3);
+      const groundColorFn = (x: number, z: number, h: number) => {
+        this.field.groundColor(x, z, h, 0.9, tmpColArr);
+        return new THREE.Color().setRGB(tmpColArr[0], tmpColArr[1], tmpColArr[2], THREE.LinearSRGBColorSpace);
+      };
+      if (riverAdded) {
+        this.hydrologyWorld.rebuild(this.hydrologyField, this.world.seed, (x, z) => this.field.height(x, z), groundColorFn);
+      }
+      if (caveAdded) {
+        this.caveWorld.rebuild(this.caveField, this.world.seed, (x, z) => this.field.height(x, z), groundColorFn);
+        this.ambientFauna.rebuild(this.field, this.caveField, this.world.seed);
+      }
+    }
+    return riverAdded || caveAdded;
+  }
+
+  /** Rebuilds terrain chunks overlapping one tile (used after SpatialReferee auto-flattens steep pads). */
+  private rebuildTileChunks(tx: number, tz: number) {
+    const cx = tx * (TILE / CHUNK);
+    const cz = tz * (TILE / CHUNK);
+    const pad = 2;
+    for (let j = cz - 2 - pad; j <= cz + 1 + pad; j++) {
+      for (let i = cx - 2 - pad; i <= cx + 1 + pad; i++) {
+        if (!this.chunks.has(i, j)) continue;
+        this.field.clearHeights(i, j);
+        this.chunks.buildChunk(i, j, true);
+      }
+    }
+  }
+
+  private lookupModelFootprint(id: string): ModelFootprint | null {
+    const lib = this.library.get(id);
+    if (!lib) return null;
+    const entry = lib.entry;
+    const solid = !!entry.collide;
+    const colR = solid
+      ? Array.isArray(entry.collide)
+        ? Math.max(...entry.collide.map((c) => Math.hypot(c.x, c.z) + c.r))
+        : (entry.collide as { r: number }).r
+      : 0.5;
+    const isStructure = entry.kind === 'landmark' || id.startsWith('ai_') || Math.max(entry.size[0], entry.size[2]) >= 2.2;
+    const envelopeR = Math.hypot(entry.size[0], entry.size[2]) * 0.52;
+    const radius = isStructure ? Math.max(colR, envelopeR) : Math.max(0.5, colR);
+    return {
+      size: entry.size,
+      kind: entry.kind,
+      solid,
+      radius,
+    };
+  }
+
+  private plantTile(tile: TileState, avoid: Avoid[]): { placed: PropInstance[]; report: RefereeReport | null } {
+    this.props.removeTile(tile.key);
+    const tileSeed = this.world.seed * 7919 + tile.key * 31 + 17;
+    let explicitPlacements = undefined;
+    let report: RefereeReport | null = null;
+
+    if (tile.spec.layout && tile.spec.layout.length > 0) {
+      const ref = resolveTileLayout(this.field, tile, (id) => this.lookupModelFootprint(id), tileSeed);
+      explicitPlacements = ref.placements;
+      report = ref.report;
+      if (ref.terrainModified) {
+        this.rebuildTileChunks(tile.x, tile.z);
+      }
+    }
+
     const { placed, missing } = scatterTile(
       this.field,
       tile,
       this.library,
       this.props,
-      this.world.seed * 7919 + tile.key * 31 + 17,
+      tileSeed,
       avoid,
       (x, z) => this.chunks.surfaceHeight(x, z),
+      explicitPlacements,
     );
     for (const m of missing) this.missingModels.add(m);
     this.props.add(tile.key, placed);
-    return placed;
+    return { placed, report };
   }
 
   private refreshUnderwaterEcosystem() {
@@ -782,21 +1060,60 @@ export class Game {
     const state = sampleDayNight(this.dayTime);
     this.liveSunDir.set(state.lightDir[0], state.lightDir[1], state.lightDir[2]).normalize();
 
+    const w = this.lastWeather;
+    const overcast = Math.min(0.62, w.rainAmount * 0.28 + w.stormAmount * 0.36 + w.mistAmount * 0.16);
+    const caveDim = this.player?.insideCave ? 1 - this.player.caveDepth * 0.42 : 1;
+    const boltBoost = w.lightningFlash * 1.45;
+
     this.sun.color.setHex(state.sunColor);
-    this.sun.intensity = state.sunIntensity;
+    this.sun.intensity = state.sunIntensity * (1 - overcast * 0.58) * caveDim + boltBoost;
     this.hemi.color.setHex(state.hemiSky);
     this.hemi.groundColor.setHex(state.hemiGround);
-    this.hemi.intensity = state.hemiIntensity;
+    this.hemi.intensity = Math.max(0.24, state.hemiIntensity * (1 - overcast * 0.22) * (0.62 + 0.38 * caveDim) + boltBoost * 0.6);
     this.fillLight.color.setHex(state.fillColor);
-    this.fillLight.intensity = state.fillIntensity;
+    this.fillLight.intensity = state.fillIntensity * (1 - overcast * 0.25);
     this.rimLight.color.setHex(state.rimColor);
-    this.rimLight.intensity = state.rimIntensity;
+    this.rimLight.intensity = state.rimIntensity * (1 - overcast * 0.3);
     this.liveFogColor.setHex(state.fogColor);
+    if (w.microClimate === 'sandstorm') {
+      this.liveFogColor.lerp(new THREE.Color(0xdcc296), 0.55);
+    } else if (overcast > 0.05) {
+      this.liveFogColor.lerp(new THREE.Color(w.stormAmount > 0.4 ? 0x6b7c92 : 0xbfd0dc), overcast * 0.65);
+    }
+    if (this.player?.insideCave && this.player.caveDepth > 0.1) {
+      this.liveFogColor.lerp(new THREE.Color(0x1f3640), this.player.caveDepth * 0.72);
+    }
     // Modulate underwater ocean fog color smoothly between rich sunlit turquoise and deep bioluminescent indigo (proper sRGB->linear)
     this.underwaterFogColor.copy(UNDERWATER_FOG_DAY).lerp(UNDERWATER_FOG_NIGHT, state.nightFactor);
 
+    const skyWeather = {
+      overcast,
+      storm: w.stormAmount,
+      sandstorm: w.microClimate === 'sandstorm' ? Math.max(0.55, w.mistAmount) : 0,
+      lightning: w.lightningFlash,
+      wind: w.windStrength,
+    };
     if (this.daySky && this.player) {
-      this.daySky.update(state, this.player.pos, this.clock.elapsedTime, this.host, this.underwater);
+      this.daySky.update(state, this.player.pos, this.clock.elapsedTime, this.host, this.underwater, skyWeather);
+    }
+    this.weatherSystem.setSunDir(this.liveSunDir);
+    const mistHex = this.mistTintScratchA
+      .setHex(state.cloudTint)
+      .lerp(this.mistTintScratchB.setHex(state.fogColor), 0.30 + state.nightFactor * 0.62)
+      .getHex();
+    const mistOp = lerp(1.0, 0.42, state.nightFactor);
+    if (this.mistGroup) {
+      tintMistGroup(this.mistGroup, mistHex, mistOp);
+    }
+    for (const g of this.bootMist) {
+      tintMistGroup(g, mistHex, mistOp);
+    }
+    for (const m of this.fogLayers) {
+      const mat = m.material as THREE.ShaderMaterial;
+      if (mat.uniforms?.uColor) {
+        mat.uniforms.uColor.value.copy(this.liveFogColor);
+      }
+      m.visible = !this.underwater;
     }
     if (this.water) {
       this.water.setAtmosphere({
@@ -846,7 +1163,49 @@ export class Game {
       dayClock: formatClock(this.dayTime),
       dayPhase: dn.phaseLabel,
       dayPaused: this.dayPaused,
+      regionName: this.currentRegion || this.field.regionName(this.player.pos.x, this.player.pos.z),
+      weatherMode: this.lastWeather.mode,
+      weatherLabel: this.lastWeather.label,
+      insideCave: this.player.insideCave,
     });
+  }
+
+  /** Set weather control mode ('auto' or a specific weather kind). */
+  setWeatherMode(mode: WeatherMode) {
+    this.weatherSystem.setMode(mode);
+    this.lastWeather.mode = mode;
+    this.emitHudTick();
+  }
+
+  /** Cycle weather control mode in Settings (`auto -> clear -> rain -> snow -> storm -> mist`). */
+  cycleWeatherMode(): WeatherMode {
+    const next = this.weatherSystem.cycleMode();
+    this.lastWeather.mode = next;
+    this.emitHudTick();
+    return next;
+  }
+
+  /** Non-violent `E` friendship interaction with nearby wildlife or night fireflies. */
+  greetWildlife(): string | null {
+    if (!this.player) return null;
+    const greeted = this.propRenderer.greetNearestFauna(this.player.pos.x, this.player.pos.z, 7.6);
+    if (greeted) {
+      this.player.triggerEmote();
+      return greeted.message;
+    }
+    const ff = this.ambientFauna.queryNearestFireflies(
+      this.player.pos.x,
+      this.player.pos.y,
+      this.player.pos.z,
+      10,
+      this.dayTime,
+    );
+    if (ff) {
+      this.player.triggerEmote();
+      this.ambientFauna.triggerFireflySwirl(9);
+      return '夜光萤火虫围绕着你欢快地飞舞起来';
+    }
+    return null;
   }
 
   /** The sea is made once and follows the field from then on: a new world means new depths. */
@@ -871,18 +1230,28 @@ export class Game {
     this.underwater = under;
     const k = prev !== under && under ? 0.65 : 1 - Math.exp(-dt * (under ? 14 : 5));
     const v = this.veil * this.veil * (3 - 2 * this.veil);
-    const near = lerp(under ? 2.4 : 46, 6, v);
-    const far = lerp(under ? 46 : Math.max(135, this.settings.fogDistance * 1.9), 46, v);
+    const mistPull = 1 - this.lastWeather.mistAmount * 0.56 - (this.player?.caveDepth ?? 0) * 0.42;
+    const baseNear = under ? 2.4 : Math.max(10, 46 * mistPull);
+    const baseFar = under ? 46 : Math.max(44, Math.max(135, this.settings.fogDistance * 1.9) * mistPull);
+    const near = lerp(baseNear, 6, v);
+    const far = lerp(baseFar, 46, v);
     this.fog.near += (near - this.fog.near) * k;
     this.fog.far += (far - this.fog.far) * k;
     this.fog.color.lerp(under ? this.underwaterFogColor : this.liveFogColor, k);
     if (prev !== under && this.daySky && this.player) {
-      this.daySky.update(sampleDayNight(this.dayTime), this.player.pos, this.clock.elapsedTime, this.host, under);
+      const w = this.lastWeather;
+      const overcast = Math.max(w.rainAmount * 0.85, w.snowAmount * 0.7, w.mistAmount * 0.65, w.stormAmount);
+      this.daySky.update(sampleDayNight(this.dayTime), this.player.pos, this.clock.elapsedTime, this.host, under, {
+        overcast,
+        storm: w.stormAmount,
+        sandstorm: w.microClimate === 'sandstorm' ? Math.max(0.55, w.mistAmount) : 0,
+        lightning: w.lightningFlash,
+        wind: w.windStrength,
+      });
     }
   }
 
   private buildEnvironment() {
-    this.worldRoot.add(buildSky());
     this.daySky = new DayNightSky();
     this.scene.add(this.daySky.group);
 
@@ -900,10 +1269,36 @@ export class Game {
 
     for (let i = 0; i < 3; i++) {
       const geo = new THREE.CylinderGeometry(52 + i * 16, 60 + i * 18, 22 + i * 9, 64, 1, true);
-      const mat = new THREE.MeshBasicMaterial({
-        color: PAL.mist,
+      const mat = new THREE.ShaderMaterial({
+        uniforms: {
+          uColor: { value: new THREE.Color(PAL.mist) },
+          uOpacity: { value: 0.068 - i * 0.015 },
+          uPhase: { value: i * 2.1 },
+        },
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform vec3 uColor;
+          uniform float uOpacity;
+          uniform float uPhase;
+          varying vec2 vUv;
+          void main() {
+            // Soft vertical bell fade so distant sea mist never leaves a hard line against the sky
+            float vert = smoothstep(0.0, 0.34, vUv.y) * smoothstep(1.0, 0.18, vUv.y);
+            float wisp = 0.72 + 0.28 * sin(vUv.x * 18.84955 + uPhase) * cos(vUv.x * 31.4159 - uPhase * 0.7);
+            float a = vert * wisp * uOpacity;
+            if (a < 0.004) discard;
+            gl_FragColor = vec4(uColor, a);
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+          }
+        `,
         transparent: true,
-        opacity: 0.075 - i * 0.016,
         side: THREE.BackSide,
         depthWrite: false,
       });
@@ -1044,10 +1439,46 @@ export class Game {
     this.cam.update(dt, this.player.pos);
     this.followSun();
     this.resolveCameraOcclusion(dt);
-    if (this.water) this.water.update(dt, this.player.pos.x, this.player.pos.z, this.camera, this.fog);
+    if (this.water) {
+      this.water.setWeather(this.lastWeather.stormAmount, this.lastWeather.rainAmount, this.lastWeather.snowAmount);
+      this.water.update(dt, this.player.pos.x, this.player.pos.z, this.camera, this.fog);
+    }
     this.updateWaterFog(dt);
     const dnSample = sampleDayNight(this.dayTime);
     const sunStrength = Math.max(0.15, 1 - dnSample.nightFactor * 0.82);
+
+    // Dynamic 5-state weather & biome micro-climates (GPU snow cover + rain wetness + precipitation)
+    this.field.weights(this.player.pos.x, this.player.pos.z, this._weatherBiomes);
+    this.lastWeather = this.weatherSystem.update(
+      this.frozen ? 0 : dt,
+      t,
+      this.player.pos,
+      this.camera.position,
+      this.dayTime,
+      this._weatherBiomes,
+      (x, z) => this.chunks.surfaceHeight(x, z),
+      this.underwater,
+      this.player.insideCave,
+    );
+    setTerrainWeather(this.lastWeather.wetness, this.lastWeather.snowCover);
+    this.player.setWeather(this.lastWeather.wetness, this.lastWeather.snowCover);
+
+    // Flowing rivers, layered waterfalls, 3D cave bioluminescence & aerial/ambient fauna
+    this.hydrologyWorld.update(t, this.liveSunDir, this.sun.color, dnSample.nightFactor, this.lastWeather.rainAmount + this.lastWeather.stormAmount * 0.5, this.fog);
+    this.caveWorld.update(t, this.player.pos.x, this.player.pos.z, dnSample.nightFactor);
+    if (!this.frozen) {
+      this.ambientFauna.update(
+        dt,
+        t,
+        this.field,
+        this.player.pos,
+        this.player.speed,
+        this.dayTime,
+        this.lastWeather.rainAmount,
+        this.lastWeather.snowAmount,
+      );
+    }
+
     this.chunks.updateUnderwater(t, sunStrength, this.camera.position.y, this.player.pos.x, this.player.pos.z);
     setPropUnderwaterState(t, this.camera.position.y, sunStrength, this.underwaterFogColor.getHex());
     this.underwaterWorld.update(this.frozen ? 0 : dt, t, this.player.pos, this.camera.position, sunStrength);
@@ -1080,11 +1511,14 @@ export class Game {
         this.camera.quaternion,
         this.props,
         (x, z) => this.chunks.surfaceHeight(x, z),
+        this.player.speed,
+        this.lastWeather.rainAmount,
       );
     }
     this.propRenderer.update(this.player.pos.x, this.player.pos.z);
     this.updatePropFade(dt);
     this.updateFrontier(t);
+    this.updateWildlifePrompt();
     this.updateStaminaHud();
     this.updateGenHud();
 
@@ -1116,6 +1550,10 @@ export class Game {
         dayClock: formatClock(this.dayTime),
         dayPhase: dn.phaseLabel,
         dayPaused: this.dayPaused,
+        regionName: this.currentRegion || this.field.regionName(this.player.pos.x, this.player.pos.z),
+        weatherMode: this.lastWeather.mode,
+        weatherLabel: this.lastWeather.label,
+        insideCave: this.player.insideCave,
       });
     }
 
@@ -1193,6 +1631,14 @@ export class Game {
     const pz = this.player.pos.z;
     const fx = -Math.sin(this.cam.yaw);
     const fz = -Math.cos(this.cam.yaw);
+
+    if (this.player.insideCave) {
+      this.mistPrompt.visible = false;
+      this.mistPrompt.inRange = false;
+      this.frontier.target = null;
+      this.frameTile(null);
+      return;
+    }
 
     if (this.gen.active) {
       this.mistPrompt.visible = false;
@@ -1328,7 +1774,7 @@ export class Game {
     }
     const size = this.renderer.getSize(new THREE.Vector2());
     const v = new THREE.Vector3(this.gen.tile.x * TILE, 3.4, this.gen.tile.z * TILE).project(this.camera);
-    const margin = 150;
+    const margin = Math.min(220, size.x * 0.42);
     this.genHud.x = Math.max(margin, Math.min(size.x - margin, (v.x * 0.5 + 0.5) * size.x));
     this.genHud.y = Math.max(96, Math.min(size.y - 120, (-v.y * 0.5 + 0.5) * size.y));
     this.genHud.visible = v.z < 1;
@@ -1405,6 +1851,7 @@ export class Game {
     cameraDistance: number;
     movementAssist: boolean;
     coneDeg?: number;
+    vlmCritique?: boolean;
   }) {
     const prevDistance = this.settings.cameraDistance;
     this.settings = { ...this.settings, ...s };
@@ -1591,6 +2038,54 @@ export class Game {
     };
   }
 
+  /** Smoothly moves the slime to a walkable scenic landing point on a tile (e.g. newly generated island). */
+  teleportToTile(tx: number, tz: number): boolean {
+    if (!this.player || !this.cam) return false;
+    const cx = tx * TILE;
+    const cz = tz * TILE;
+    let bestX = cx;
+    let bestZ = cz + 8;
+    let bestScore = -Infinity;
+    for (let ring = 0; ring <= 6; ring++) {
+      const r = ring * 2.8;
+      const n = ring === 0 ? 1 : 12;
+      for (let k = 0; k < n; k++) {
+        const a = (k / n) * Math.PI * 2;
+        const x = cx + Math.cos(a) * r;
+        const z = cz + 6 + Math.sin(a) * r;
+        const h = this.field.height(x, z);
+        if (h < 0.7) continue;
+        const sl = this.field.slope(x, z);
+        if (sl > 0.45) continue;
+        const score = 4 - sl * 4 - Math.abs(h - 3.2) * 0.25 + (this.field.isOnPath(x, z) ? 1.5 : 0);
+        if (score > bestScore) {
+          bestScore = score;
+          bestX = x;
+          bestZ = z;
+        }
+      }
+      if (bestScore > 1.5) break;
+    }
+    const y = Math.max(0.5, this.chunks.surfaceHeight(bestX, bestZ));
+    this.player.pos.set(bestX, y, bestZ);
+    this.player.verticalVel = 0;
+    this.player.grounded = true;
+    this.player.inWater = false;
+    this.player.group.position.copy(this.player.pos);
+    const lookYaw = Math.atan2(bestX - cx, bestZ - cz);
+    this.cam.frame(lookYaw, 0.34, 14.5);
+    this.cam.snap(this.player.pos);
+    this.propRenderer.update(this.player.pos.x, this.player.pos.z, true);
+    this.currentRegion = this.field.regionName(this.player.pos.x, this.player.pos.z);
+    this.cbs.onRegion?.(this.currentRegion);
+    this.regionCooldown = 0.2;
+    if (this.exploredCtx) {
+      this.stampExplored(bestX, bestZ, 22, this.exploredCtx, this.exploredCanvas!.width);
+      this.fogStamp++;
+    }
+    return true;
+  }
+
   /**
    * Opens the targeted frontier/open-water tile, or a specific `(tx, tz)` tile chosen
    * anywhere over water on the World Map (`M`).
@@ -1648,41 +2143,105 @@ export class Game {
           : { ...rest, extra: props && props.length ? props : undefined };
       // kept with the tile, so the save can fetch them again after a reload
       spec.built = result.models;
-      this.setGen('models', result.summary.blenderUsed ? `载入内置 3D CLI 新建的 ${result.models.length} 个模型…` : '新区域的资源已就绪', 0.9);
+      const engineLabel = result.summary.engineLabel || (result.summary.realBlender ? 'Blender CLI' : '内置 Node 3D 兜底');
+      this.setGen(
+        'models',
+        result.summary.blenderUsed ? `载入 ${engineLabel} 新建的 ${result.models.length} 个模型…` : '新区域的资源已就绪',
+        0.84,
+      );
       for (const m of result.models) await this.library.loadGenerated(m, m.url);
-      this.setGen('terrain', '新的地面正从雾里升起…', 0.94);
-      await sleep(60);
-      this.applyTile(spec);
-      // Auto-analyzed region scale (1–4 tiles): expand into neighboring open-water tiles
-      // and populate EVERY expanded tile with cohesive terrain, water, and flora!
+
+      // Register center tile + differentiated functional subtiles (extent 1..4)
       const extent = Math.max(1, Math.min(4, Math.round(spec.extent ?? 1)));
-      if (extent > 1) {
-        const addedTiles = this.spreadTile(spec, extent);
-        if (addedTiles.length > 0) {
-          const sizeNote = spec.extentWhy ? `（${spec.extentWhy}）` : '';
-          this.setGen('terrain', `自动规划为 ${addedTiles.length + 1} 格区域${sizeNote}，正在铺展完整地貌与生态…`, 0.97);
-          await sleep(180);
-          this.refreshAfterTiles();
-          const avoid = [{ x: this.player.pos.x, z: this.player.pos.z, r: 9 }];
-          const allNewProps: PropInstance[] = [];
-          const centerTile = this.field.get(spec.x, spec.z);
-          if (centerTile) allNewProps.push(...this.plantTile(centerTile, avoid));
-          for (const st of addedTiles) {
-            const live = this.field.get(st.x, st.z);
-            if (live) allNewProps.push(...this.plantTile(live, avoid));
-          }
-          const farGen = Math.hypot(spec.x * TILE - this.player.pos.x, spec.z * TILE - this.player.pos.z) > 65;
-          for (const p of allNewProps) {
-            p.hold = farGen ? 0 : 0.12 + Math.hypot(p.x - this.genAnchor.x, p.z - this.genAnchor.z) * 0.012;
-            p.fade = farGen ? 1 : 0;
-          }
-          this.refreshUnderwaterEcosystem();
-          this.propRenderer.sync(this.props);
-          this.refreshBlockers();
-          this.propRenderer.update(this.player.pos.x, this.player.pos.z, true);
+      this.setGen('terrain', `正在塑形地形图章与 ${extent} 格功能分区…`, 0.88);
+      await sleep(50);
+      this.field.addTile(spec);
+      const addedTiles = extent > 1 ? this.spreadTile(spec, extent) : [];
+      const centerLive = this.field.get(spec.x, spec.z);
+      const regionTiles: TileState[] = [
+        ...(centerLive ? [centerLive] : []),
+        ...addedTiles.map((st) => this.field.get(st.x, st.z)).filter((t): t is TileState => !!t),
+      ];
+
+      // Apply dynamic river_fall & cave terrain stamps BEFORE chunk meshing so rivers carve and caves open cleanly
+      this.applyDynamicStampsForTiles(regionTiles, true);
+
+      if (addedTiles.length > 0) {
+        const sizeNote = spec.extentWhy ? `（${spec.extentWhy}）` : '';
+        this.setGen('terrain', `自动规划为 ${regionTiles.length} 格分区${sizeNote}，正在铺展地貌…`, 0.91);
+        await sleep(60);
+        this.refreshAfterTiles();
+      } else {
+        this.applyTileTerrainOnly(spec);
+      }
+
+      // Run Deterministic Spatial Referee + Scene Graph Layout + Background Scatter on every new tile
+      this.setGen('referee', '空间裁判正在校验地基平整度、水陆落位与间距…', 0.94);
+      const avoid = [{ x: this.player.pos.x, z: this.player.pos.z, r: 9 }];
+      const allNewProps: PropInstance[] = [];
+      let totalRefereeFixes = 0;
+      let centerReport: RefereeReport | null = null;
+      for (const t of regionTiles) {
+        const live = this.field.get(t.x, t.z);
+        if (!live) continue;
+        const { placed, report } = this.plantTile(live, avoid);
+        allNewProps.push(...placed);
+        if (report) {
+          if (live.x === spec.x && live.z === spec.z) centerReport = report;
+          totalRefereeFixes +=
+            report.snappedToLand +
+            report.snappedToShore +
+            report.flattenedPads +
+            report.separatedOverlaps +
+            report.clearedHazards;
         }
       }
-      // Finish painting the updated map canvas asynchronously in quick slices so WorldMap & Minimap immediately show the new region
+      const farGen = Math.hypot(spec.x * TILE - this.player.pos.x, spec.z * TILE - this.player.pos.z) > 65;
+      for (const p of allNewProps) {
+        p.hold = farGen ? 0 : 0.12 + Math.hypot(p.x - this.genAnchor.x, p.z - this.genAnchor.z) * 0.012;
+        p.fade = farGen ? 1 : 0;
+      }
+      this.refreshUnderwaterEcosystem();
+      this.propRenderer.sync(this.props);
+      this.refreshBlockers();
+      this.propRenderer.update(this.player.pos.x, this.player.pos.z, true);
+
+      // Optional Stage 3B: VLM Vision-in-the-Loop Critique (max 1 conservative refinement pass)
+      let vlmFeedback: string | undefined;
+      if (this.settings.vlmCritique && spec.source === 'ai' && centerLive && !this.genCancel) {
+        this.setGen('vlm', '正在执行 VLM 双视角视觉自检…', 0.96);
+        try {
+          const views = this.captureRegionViews(centerLive);
+          if (views.length) {
+            const critique = await aiApi.critiqueRegion({
+              wish,
+              spec: centerLive.spec,
+              images: views,
+              refereeReport: centerReport,
+            });
+            if (!critique.skipped) {
+              vlmFeedback = critique.feedback || (critique.pass ? '视觉构图验收通过' : '已完成视觉构图微调');
+              if (critique.patch && !this.genCancel) {
+                this.setGen('vlm', `VLM 自检微调：${vlmFeedback}`, 0.98);
+                this.applyCritiquePatch(centerLive, critique.patch, avoid);
+              }
+            }
+          }
+        } catch (vlmErr) {
+          console.info('[vlm] critique skipped:', vlmErr);
+        }
+      }
+
+      this.saveWorld();
+      // Re-bake the map AFTER SpatialReferee pad-flattening & VLM terrain edits so the 2D map matches 3D 1:1
+      this.minimapSpan = this.computeWorldMapSpan();
+      this.initExploredMask();
+      if (this.exploredCtx && this.exploredCanvas) {
+        for (const rt of regionTiles) {
+          revealTile(this.field, rt, this.exploredCtx, this.exploredSpan, this.exploredCanvas.width);
+        }
+      }
+      this.mapBake = mapPainter(this.field, this.mapBakeSize(), this.minimapSpan, 0, 0, true);
       while (this.mapBake && !this.disposed) {
         if (this.mapBake.step(160)) {
           this.minimap = this.mapBake.finish();
@@ -1692,12 +2251,21 @@ export class Game {
         await Game.beat();
       }
       this.fogStamp++;
-      this.setGen('reveal', `「${result.summary.name ?? spec.name ?? ''}」浮现了（${extent} 格区域）`, 1);
+      if (this.minimap) this.cbs.onMinimapReady?.(this.minimap);
+      this.setGen('reveal', `「${result.summary.name ?? spec.name ?? ''}」浮现了（${regionTiles.length} 格区域）`, 1);
       this.gen.lastResult = {
         name: result.summary.name ?? spec.name ?? '',
+        tile: { x: spec.x, z: spec.z },
         sourceLabel: result.summary.sourceLabel,
         blenderUsed: result.summary.blenderUsed,
+        engineLabel,
+        realBlender: result.summary.realBlender,
         models: result.summary.blenderUsed ? result.models.length : 0,
+        extent: regionTiles.length,
+        stamps: result.summary.sceneGraph?.stamps ?? spec.stamps?.length ?? 0,
+        layoutCount: result.summary.sceneGraph?.layout ?? spec.layout?.length ?? 0,
+        refereeFixes: totalRefereeFixes,
+        vlmFeedback,
       };
       this.gen.active = false;
       this.cbs.onGenerate?.({ ...this.gen });
@@ -1755,23 +2323,45 @@ export class Game {
     const want = extent - 1;
     const nonLandmarkProps = spec.props?.filter((r) => !r.landmark);
     const nonLandmarkExtra = spec.extra?.filter((r) => !r.landmark);
+    const subtilePlans = spec.subtiles ?? [];
     for (const [dx, dz] of dirs) {
       if (added.length >= want) break;
       const x = spec.x + dx;
       const z = spec.z + dz;
       if (this.field.get(x, z)) continue;
-      // Same biome, relief, and lush non-landmark flora; keep landmark & central lake basin on core tile
-      const copy: TileSpec = {
-        ...spec,
-        x,
-        z,
-        name: undefined,
-        feature: spec.feature === 'lake' ? undefined : spec.feature === 'peak' ? 'peak' : undefined,
-        waterStyle: undefined,
-        source: spec.source,
-        props: nonLandmarkProps && nonLandmarkProps.length ? nonLandmarkProps : undefined,
-        extra: nonLandmarkExtra && nonLandmarkExtra.length ? nonLandmarkExtra : undefined,
-      };
+      const plan = subtilePlans[added.length];
+      // Multi-tile functional zoning: each subtile applies its own biome, relief, stamps, layout & props!
+      const copy: TileSpec = plan
+        ? {
+            x,
+            z,
+            name: plan.name,
+            biome: plan.biome ?? spec.biome,
+            land: plan.land ?? spec.land,
+            peak: plan.peak ?? spec.peak,
+            rough: plan.rough ?? spec.rough,
+            feature: plan.feature,
+            accent: spec.accent,
+            source: spec.source,
+            stamps: plan.stamps && plan.stamps.length ? plan.stamps : undefined,
+            layout: plan.layout && plan.layout.length ? plan.layout : undefined,
+            props: plan.props && plan.props.length >= 3 ? plan.props : nonLandmarkProps && nonLandmarkProps.length ? nonLandmarkProps : undefined,
+            extra: plan.props && plan.props.length > 0 && plan.props.length < 3 ? plan.props : nonLandmarkExtra && nonLandmarkExtra.length ? nonLandmarkExtra : undefined,
+          }
+        : {
+            ...spec,
+            x,
+            z,
+            name: undefined,
+            feature: spec.feature === 'lake' ? undefined : spec.feature === 'peak' ? 'peak' : undefined,
+            waterStyle: undefined,
+            stamps: undefined,
+            layout: undefined,
+            subtiles: undefined,
+            source: spec.source,
+            props: nonLandmarkProps && nonLandmarkProps.length ? nonLandmarkProps : undefined,
+            extra: nonLandmarkExtra && nonLandmarkExtra.length ? nonLandmarkExtra : undefined,
+          };
       added.push(this.field.addTile(copy, false));
       if (this.exploredCtx) revealTile(this.field, { x, z }, this.exploredCtx, this.exploredSpan, this.exploredCanvas!.width);
     }
@@ -1780,6 +2370,94 @@ export class Game {
       this.fogStamp++;
     }
     return added;
+  }
+
+  /** Renders 2 lightweight 512x384 offscreen views of a newly created region for optional VLM critique. */
+  private captureRegionViews(tile: TileState): string[] {
+    const W = 512;
+    const H = 384;
+    const rt = new THREE.WebGLRenderTarget(W, H, { depthBuffer: true, stencilBuffer: false });
+    const tmpCam = new THREE.PerspectiveCamera(48, W / H, 0.5, 650);
+    const cx = tile.x * TILE;
+    const cz = tile.z * TILE;
+    const centerY = Math.max(1.2, this.field.height(cx, cz));
+    const views: { pos: [number, number, number]; look: [number, number, number] }[] = [
+      // Elevated 3/4 isometric overview of the whole island & its spatial composition
+      { pos: [cx + 26, centerY + 24, cz + 26], look: [cx, centerY + 1.5, cz] },
+      // Mid-low scenic hero view to inspect building grounding & coastline integration
+      { pos: [cx - 18, centerY + 7.5, cz + 19], look: [cx + 2, centerY + 2.2, cz - 2] },
+    ];
+    const imgs: string[] = [];
+    const pixels = new Uint8Array(W * H * 4);
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      rt.dispose();
+      return imgs;
+    }
+    const imgData = ctx.createImageData(W, H);
+    const prevTarget = this.renderer.getRenderTarget();
+    try {
+      // Ensure props around the target island are loaded into the near/far instanced meshes for the snapshot
+      this.propRenderer.update(cx, cz, true);
+      for (const v of views) {
+        tmpCam.position.set(v.pos[0], v.pos[1], v.pos[2]);
+        tmpCam.lookAt(v.look[0], v.look[1], v.look[2]);
+        tmpCam.updateMatrixWorld();
+        this.renderer.setRenderTarget(rt);
+        this.renderer.clear();
+        this.renderer.render(this.scene, tmpCam);
+        this.renderer.readRenderTargetPixels(rt, 0, 0, W, H, pixels);
+        // Flip WebGL bottom-up scanlines to top-down 2D canvas
+        for (let y = 0; y < H; y++) {
+          const srcRow = (H - 1 - y) * W * 4;
+          const dstRow = y * W * 4;
+          imgData.data.set(pixels.subarray(srcRow, srcRow + W * 4), dstRow);
+        }
+        ctx.putImageData(imgData, 0, 0);
+        imgs.push(canvas.toDataURL('image/jpeg', 0.72));
+      }
+    } finally {
+      this.renderer.setRenderTarget(prevTarget);
+      rt.dispose();
+      if (this.player) this.propRenderer.update(this.player.pos.x, this.player.pos.z, true);
+    }
+    return imgs;
+  }
+
+  /** Applies a conservative VLM critique JSON patch (max 1 pass) and refreshes the tile cleanly. */
+  private applyCritiquePatch(tile: TileState, patch: CritiquePatch, avoid: Avoid[]) {
+    const nextStamps = [...(tile.spec.stamps ?? []), ...(patch.addStamps ?? [])];
+    let nextLayout = [...(tile.spec.layout ?? [])];
+    if (patch.moveLayout?.length) {
+      for (const mv of patch.moveLayout) {
+        const item = nextLayout[mv.index];
+        if (!item) continue;
+        if (item.op === 'hero_place') nextLayout[mv.index] = { ...item, at: mv.at };
+        else if (item.op === 'cluster') nextLayout[mv.index] = { ...item, around: mv.at };
+        else if (item.op === 'ring_around') nextLayout[mv.index] = { ...item, center: mv.at };
+      }
+    }
+    if (patch.removeLayoutIndices?.length) {
+      const rm = new Set(patch.removeLayoutIndices);
+      nextLayout = nextLayout.filter((_, idx) => !rm.has(idx));
+    }
+    if (patch.addLayout?.length) {
+      nextLayout = nextLayout.concat(patch.addLayout);
+    }
+    const updatedSpec: TileSpec = {
+      ...tile.spec,
+      stamps: nextStamps.length ? nextStamps : undefined,
+      layout: nextLayout.length ? nextLayout : undefined,
+    };
+    const refreshed = this.field.addTile(updatedSpec, true);
+    this.rebuildTileChunks(refreshed.x, refreshed.z);
+    this.plantTile(refreshed, avoid);
+    this.propRenderer.sync(this.props);
+    this.refreshBlockers();
+    this.propRenderer.update(this.player.pos.x, this.player.pos.z, true);
   }
 
   /**
@@ -1841,11 +2519,14 @@ export class Game {
     this.refreshLava();
     const b = tileBounds(this.field.list(), 6);
     this.water?.refresh(b.minX, b.minZ, b.maxX, b.maxZ);
-    let extent = WORLD_SPAN / 2;
-    for (const t of this.field.list()) extent = Math.max(extent, Math.hypot(t.x, t.z) * TILE + TILE * 0.9);
-    this.minimapSpan = extent * 2;
-    this.mapBake = mapPainter(this.field, 512, this.minimapSpan, 0, 0, true);
+    this.minimapSpan = this.computeWorldMapSpan();
+    this.mapBake = mapPainter(this.field, this.mapBakeSize(), this.minimapSpan, 0, 0, true);
     this.initExploredMask();
+    if (this.exploredCtx && this.exploredCanvas) {
+      for (const t of this.field.list()) {
+        revealTile(this.field, t, this.exploredCtx, this.exploredSpan, this.exploredCanvas.width);
+      }
+    }
     this.cbs.onRegionCount?.(this.regionCount);
     this.saveWorld();
     // the extra tiles rise white out of the mist, the way the aimed one did
@@ -1863,12 +2544,9 @@ export class Game {
     }
   }
 
-  /** Registers the tile in the field and rebuilds everything it touches. */
-  private applyTile(spec: TileSpec) {
-    this.field.addTile(spec);
+  /** Rebuilds terrain chunks, shore, mist, water, and map for a single newly added tile (planting runs after). */
+  private applyTileTerrainOnly(spec: TileSpec) {
     connectTiles(this.field, this.spawn.x, this.spawn.z);
-    // a causeway re-registers the tile it lands on: work on the one in the field,
-    // or no ground would count as this tile's and nothing would be planted
     const tile = this.field.get(spec.x, spec.z) ?? this.field.addTile(spec);
     const cx = tile.x * (TILE / CHUNK);
     const cz = tile.z * (TILE / CHUNK);
@@ -1878,8 +2556,6 @@ export class Game {
     for (let j = r.z0; j <= r.z1; j++) {
       for (let i = r.x0; i <= r.x1; i++) {
         if (this.chunks.has(i, j)) {
-          // the new tile raises ground under chunks that already exist; the old
-          // surface (and any exported heights for it) is now stale
           this.field.clearHeights(i, j);
           this.chunks.buildChunk(i, j, true);
           rebuilt.push(this.chunks.group.children.find((c) => c.name === `Chunk_${i}_${j}`) as THREE.Mesh);
@@ -1890,24 +2566,9 @@ export class Game {
     this.rebuildShore();
     this.rebuildMist(false);
     this.refreshLava();
-    // the floor moved under the new tile and the water above it has to know
     const m = 6;
     this.water?.refresh(spec.x * TILE - TILE / 2 - m, spec.z * TILE - TILE / 2 - m, spec.x * TILE + TILE / 2 + m, spec.z * TILE + TILE / 2 + m);
 
-    // flora appears in a wave that runs from the shore the player stands on outward
-    const placed = this.plantTile(tile, [{ x: this.player.pos.x, z: this.player.pos.z, r: 9 }]);
-    const farGen = Math.hypot(tile.x * TILE - this.player.pos.x, tile.z * TILE - this.player.pos.z) > 65;
-    for (const p of placed) {
-      p.hold = farGen ? 0 : 0.14 + Math.hypot(p.x - this.genAnchor.x, p.z - this.genAnchor.z) * 0.014 + (p.solid ? 0 : 0.08);
-      p.fade = farGen ? 1 : 0;
-    }
-    this.refreshUnderwaterEcosystem();
-    this.propRenderer.sync(this.props);
-    this.refreshBlockers();
-    this.propRenderer.update(this.player.pos.x, this.player.pos.z, true);
-
-    // only the ground that actually rose gets the veil: the blend reaches ~6 BU past
-    // the tile, so chunks further out (which barely moved) keep their colour
     const veil = (mesh: THREE.Mesh) => {
       const [ci, cj] = mesh.name.replace('Chunk_', '').split('_').map(Number);
       return Math.abs((ci + 0.5) * CHUNK - tile.x * TILE) <= TILE / 2 + 9 && Math.abs((cj + 0.5) * CHUNK - tile.z * TILE) <= TILE / 2 + 9;
@@ -1921,17 +2582,26 @@ export class Game {
       this.reveals.push({ mat, t: 0, dur: 0.9, mesh });
     }
 
-    // the map grows with the world; bake progressively so creation finishes without hitching
-    let extent = WORLD_SPAN / 2;
-    for (const t of this.field.list()) extent = Math.max(extent, Math.hypot(t.x, t.z) * TILE + TILE * 0.9);
-    this.minimapSpan = extent * 2;
-    this.mapBake = mapPainter(this.field, 512, this.minimapSpan, 0, 0, true);
+    this.minimapSpan = this.computeWorldMapSpan();
+    this.mapBake = mapPainter(this.field, this.mapBakeSize(), this.minimapSpan, 0, 0, true);
     this.initExploredMask();
-    // the land rose out of the mist: the map sees it now, together with its shore
     if (this.exploredCtx) revealTile(this.field, tile, this.exploredCtx, this.exploredSpan, this.exploredCanvas!.width);
     this.fogStamp++;
     this.cbs.onRegionCount?.(this.regionCount);
-    this.saveWorld();
+  }
+
+  /** Computes a generously padded square world-space map span covering every tile plus coastal fog halo. */
+  private computeWorldMapSpan(): number {
+    let half = WORLD_SPAN / 2;
+    for (const t of this.field.list()) {
+      half = Math.max(half, Math.abs(t.x) * TILE + TILE * 0.5 + 104, Math.abs(t.z) * TILE + TILE * 0.5 + 104);
+    }
+    return Math.ceil((half * 2) / 16) * 16;
+  }
+
+  /** Chooses crisp map bake pixel resolution proportional to world span so expanded worlds never blur. */
+  private mapBakeSize(): number {
+    return this.minimapSpan > 480 ? 1024 : 768;
   }
 
   // --------------------------------------------------------------------------- persistence
@@ -2183,8 +2853,51 @@ export class Game {
     return { half: extent, regions: this.field.list(), coverage: this.minimapSpan };
   }
 
+  /** Project a lightweight world-space prompt when near a friendly animal or night firefly cluster. */
+  private updateWildlifePrompt() {
+    if (!this.player || this.canWish || this.gen.active || this.underwater) {
+      this.wildlifePrompt.visible = false;
+      return;
+    }
+    const animal = this.propRenderer.nearestFriendlyFauna(this.player.pos.x, this.player.pos.z, 6.8);
+    let tx = 0, ty = 0, tz = 0, label = '';
+    if (animal) {
+      tx = animal.x;
+      ty = animal.y + 1.35;
+      tz = animal.z;
+      label = `轻声问候 · ${animal.name}`;
+    } else {
+      const ff = this.ambientFauna.queryNearestFireflies(this.player.pos.x, this.player.pos.y, this.player.pos.z, 9.5, this.dayTime);
+      if (ff) {
+        tx = ff.x;
+        ty = ff.y + 0.55;
+        tz = ff.z;
+        label = '呼唤萤火虫';
+      }
+    }
+    if (!label) {
+      this.wildlifePrompt.visible = false;
+      return;
+    }
+    const p = new THREE.Vector3(tx, ty, tz).project(this.camera);
+    if (p.z < -1 || p.z > 1) {
+      this.wildlifePrompt.visible = false;
+      return;
+    }
+    const w = this.host.clientWidth || window.innerWidth;
+    const h = this.host.clientHeight || window.innerHeight;
+    this.wildlifePrompt.x = (p.x * 0.5 + 0.5) * w;
+    this.wildlifePrompt.y = (-p.y * 0.5 + 0.5) * h;
+    this.wildlifePrompt.label = label;
+    this.wildlifePrompt.visible = true;
+  }
+
   dispose() {
     this.disposed = true;
+    this.hydrologyWorld.dispose();
+    this.caveWorld.dispose();
+    this.weatherSystem.dispose();
+    this.ambientFauna.dispose();
     this.underwaterWorld.dispose();
     this.library.dispose();
     this.renderer.dispose();
