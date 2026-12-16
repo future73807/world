@@ -917,10 +917,10 @@ function bakeSoftFogDistance(explored: HTMLCanvasElement, version: number): HTML
     }
   }
 
-  // Wide Gaussian ramp (~42 BU transition band) so cloud-density dissolve has generous room
+  // Keep Gaussian ramp moderate (~28-36 BU) so clouds never bleed inward over explored dry land
   const bctx = softDistBlur.getContext('2d')!;
   bctx.clearRect(0, 0, full, full);
-  bctx.filter = 'blur(26px)';
+  bctx.filter = 'blur(16px)';
   bctx.drawImage(softDistJoined, 0, 0);
   bctx.filter = 'none';
 
@@ -1007,7 +1007,7 @@ void main() {
   // own billowing cumulus puffs are thick, and parts naturally over open blue sea where thin!
   float macroBody = c1.a * 0.58 + c2.a * 0.42;
   float wispBody  = c2.a * 0.50 + c3.a * 0.50;
-  float landGuard = smoothstep(0.02, 0.16, m);
+  float landGuard = smoothstep(0.18, 0.38, m);
 
   // Layer 0 (deep atmospheric sea-mist bed): stays well back in deep uncharted sea so
   // no solid blue curtain ever cuts off along an island-shaped hole!

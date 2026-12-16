@@ -10,13 +10,13 @@
 import { IslandField, TILE } from './world';
 
 /** how far from the shore the map still shows clear water (BU) */
-const SHORE_HALO = 15;
+const SHORE_HALO = 20;
 /** wide organic feather band where water melts smoothly into drifting clouds (BU) */
-const SHORE_FEATHER = 18;
+const SHORE_FEATHER = 20;
 /** how far the ragged organic edge of the shore halo wanders either way (BU) */
 const RAG = 9.0;
 /** strip around the tile examined for coastline + soft sea halo (BU) */
-const MARGIN = 44;
+const MARGIN = 52;
 /** one cell of the reveal grid (BU) — bilinearly upsampled & blurred onto fog mask */
 const CELL = 2;
 const INF = 1e9;
@@ -49,7 +49,7 @@ export function revealTile(field: IslandField, tile: { x: number; z: number }, c
     for (let i = 0; i < n; i++) {
       const k = j * n + i;
       const x = x0 + (i + 0.5) * CELL;
-      if (field.height(x, z) >= 0.05) {
+      if (field.height(x, z) >= 0.02) {
         land[k] = 1;
         shore[k] = 0;
       } else {

@@ -203,6 +203,15 @@ export function WorldMap({
     };
   }, []);
 
+  // Invalidate cached high-zoom terrain detail sheets whenever the underlying world map updates
+  useEffect(() => {
+    bakeGen.current++;
+    window.clearTimeout(bakeTimer.current);
+    sheetRef.current = null;
+    baseRef.current = null;
+    if (viewRef.current.placed) scheduleBake(120);
+  }, [baseMap, fogVersion]);
+
   // Initialize framing once container size is known
   useEffect(() => {
     if (size.w === 0 || size.h === 0) return;
@@ -271,7 +280,7 @@ export function WorldMap({
         // Match ocean backdrop seamlessly to baseMap's deep-ocean edge pixel (zero seam)
         if (bMap && oceanColorRef.current.src !== bMap) {
           try {
-            const p = bMap.getContext('2d')?.getImageData(2, 2, 1, 1).data;
+            const p = bMap.getContext('2d')?.getImageData(4, 4, 1, 1).data;
             if (p && p[3] > 200) {
               oceanColorRef.current.src = bMap;
               oceanColorRef.current.color = `rgb(${p[0]}, ${p[1]}, ${p[2]})`;

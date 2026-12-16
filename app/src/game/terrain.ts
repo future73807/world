@@ -58,16 +58,27 @@ export function buildChunkMesh(field: IslandField, cx: number, cz: number): THRE
     }
   }
 
+  const caves = field.getCaves();
   for (let j = 0; j < SUBDIV; j++) {
     for (let i = 0; i < SUBDIV; i++) {
       const a = j * row + i;
       const b = a + 1;
       const d = a + row;
       const c = d + 1;
+      const pushTri = (i0: number, i1: number, i2: number) => {
+        if (caves) {
+          const mx = (positions[i0 * 3] + positions[i1 * 3] + positions[i2 * 3]) / 3;
+          const mz = (positions[i0 * 3 + 2] + positions[i1 * 3 + 2] + positions[i2 * 3 + 2]) / 3;
+          if (caves.shouldCutTriangle(mx, mz)) return;
+        }
+        indices.push(i0, i1, i2);
+      };
       if ((cx + cz + i + j) % 2 === 0) {
-        indices.push(a, c, b, a, d, c);
+        pushTri(a, c, b);
+        pushTri(a, d, c);
       } else {
-        indices.push(a, d, b, b, d, c);
+        pushTri(a, d, b);
+        pushTri(b, d, c);
       }
     }
   }
@@ -103,29 +114,40 @@ export function chunkRange(tiles: TileState[], margin = 1): { x0: number; x1: nu
   return { x0: Math.floor(b.minX / CHUNK), x1: Math.floor(b.maxX / CHUNK), z0: Math.floor(b.minZ / CHUNK), z1: Math.floor(b.maxZ / CHUNK) };
 }
 
-/** Shared underwater caustics & lighting uniforms updated once per frame for all terrain meshes. */
+/** Shared underwater caustics & dynamic weather uniforms updated once per frame for all terrain meshes. */
 const terrainCausticsUniforms = {
   uTime: { value: 0 },
   uSunStrength: { value: 1 },
   uCamY: { value: 6 },
+  uWetness: { value: 0 },
+  uSnowCover: { value: 0 },
 };
+
+export function setTerrainWeather(wetness: number, snowCover: number) {
+  terrainCausticsUniforms.uWetness.value = wetness;
+  terrainCausticsUniforms.uSnowCover.value = snowCover;
+}
 
 export function patchTerrainUnderwaterShader(mat: THREE.MeshStandardMaterial) {
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uCaustTime = terrainCausticsUniforms.uTime;
     shader.uniforms.uCaustSun = terrainCausticsUniforms.uSunStrength;
     shader.uniforms.uCaustCamY = terrainCausticsUniforms.uCamY;
+    shader.uniforms.uWeatherWet = terrainCausticsUniforms.uWetness;
+    shader.uniforms.uWeatherSnow = terrainCausticsUniforms.uSnowCover;
 
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
-varying vec3 vTerrainWorldPos;`,
+varying vec3 vTerrainWorldPos;
+varying vec3 vTerrainWorldNormal;`,
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-vTerrainWorldPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;`,
+vTerrainWorldPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
+vTerrainWorldNormal = normalize( mat3( modelMatrix ) * normal );`,
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -135,7 +157,10 @@ vTerrainWorldPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;`,
 uniform float uCaustTime;
 uniform float uCaustSun;
 uniform float uCaustCamY;
+uniform float uWeatherWet;
+uniform float uWeatherSnow;
 varying vec3 vTerrainWorldPos;
+varying vec3 vTerrainWorldNormal;
 
 float seabedCaustic( vec2 p, float t ) {
   vec2 p1 = p * 0.42 + vec2( t * 0.34, -t * 0.21 );
@@ -149,6 +174,32 @@ float seabedCaustic( vec2 p, float t ) {
       .replace(
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>
+if ( vTerrainWorldPos.y >= 0.08 ) {
+  // Dynamic rain wetness: softly darkens damp soil/stone & adds subtle wet sheen
+  if ( uWeatherWet > 0.01 ) {
+    float wet = uWeatherWet * smoothstep( 0.08, 0.65, vTerrainWorldPos.y );
+    reflectedLight.directDiffuse *= mix( 1.0, 0.85, wet );
+    reflectedLight.indirectDiffuse *= mix( 1.0, 0.88, wet );
+    reflectedLight.directSpecular += vec3( 0.06, 0.08, 0.10 ) * wet * max( 0.0, vTerrainWorldNormal.y );
+  }
+  // Dynamic GPU snow accumulation on upward-facing facets (zero geometry rebuild)
+  if ( uWeatherSnow > 0.01 ) {
+    float sNoise = sin( vTerrainWorldPos.x * 0.27 ) * cos( vTerrainWorldPos.z * 0.23 ) * 0.14;
+    float upMask = smoothstep( 0.54, 0.86, vTerrainWorldNormal.y + sNoise );
+    float landMask = smoothstep( 0.25, 1.15, vTerrainWorldPos.y );
+    float snowK = clamp( upMask * landMask * uWeatherSnow, 0.0, 0.94 );
+    // Silky smooth undulating snow tint + ultra-fine sub-decimeter sparkle (zero visible grid tiles!)
+    float snowDrift = sin( vTerrainWorldPos.x * 0.42 + cos( vTerrainWorldPos.z * 0.37 ) ) * 0.03;
+    vec3 snowDirect = ( vec3( 0.90, 0.94, 0.99 ) + snowDrift ) * ( 0.36 + 0.64 * uCaustSun );
+    vec3 snowIndirect = vec3( 0.36, 0.44, 0.54 ) * ( 0.42 + 0.58 * uCaustSun );
+    reflectedLight.directDiffuse = mix( reflectedLight.directDiffuse, snowDirect, snowK );
+    reflectedLight.indirectDiffuse = mix( reflectedLight.indirectDiffuse, snowIndirect, snowK * 0.88 );
+    vec2 microCell = floor( vTerrainWorldPos.xz * 26.0 );
+    float microHash = fract( sin( dot( microCell, vec2( 127.1, 311.7 ) ) ) * 43758.5453 );
+    float glint = smoothstep( 0.985, 0.999, microHash );
+    reflectedLight.directSpecular += vec3( 0.30, 0.36, 0.44 ) * glint * snowK * uCaustSun;
+  }
+}
 if ( vTerrainWorldPos.y < 0.08 ) {
   float depth = max( 0.0, -vTerrainWorldPos.y );
   float subMask = smoothstep( 0.08, -0.18, vTerrainWorldPos.y );
@@ -165,7 +216,7 @@ if ( vTerrainWorldPos.y < 0.08 ) {
 }`,
       );
   };
-  mat.customProgramCacheKey = () => 'mist-terrain-caustics-v1';
+  mat.customProgramCacheKey = () => 'mist-terrain-caustics-weather-v2';
 }
 
 /** Chunked terrain: chunks are built on demand so new regions can extend the world. */
@@ -738,8 +789,8 @@ const CONTOUR_STEP = 2;
 const CONTOUR_TOP = 30;
 /** height lines under water, in BU of depth */
 const DEPTH_LINES = [-2, -4, -6, -8];
-/** where the map calls it the shore: below this the ground counts as water */
-const MAP_SHORE = 0.2;
+/** where the map calls it the shore: aligned directly to 3D water plane SEA = 0 so every beach matches 1:1 */
+const MAP_SHORE = 0.02;
 
 /**
  * One height line of the sheet, followed cell by cell (marching squares) and
@@ -864,28 +915,31 @@ export function mapPainter(field: IslandField, size: number, span: number, cx = 
   let flushed = 0;
   let lined = 0; // height lines drawn so far
 
-  /** heights of one row of the sheet; a row past the bottom repeats the last one */
+  /** heights of one row of the sheet (pixel-center coordinates matching exploredCanvas & WorldMap) */
   const heightsOf = (py: number) => {
-    if (py >= size) return;
+    if (py < 0 || py >= size) return;
     const base = py * size;
-    const z = cz + (py / size - 0.5) * span;
-    for (let px = 0; px < size; px++) heights[base + px] = field.height(cx + (px / size - 0.5) * span, z);
+    const z = cz + ((py + 0.5) / size - 0.5) * span;
+    for (let px = 0; px < size; px++) heights[base + px] = field.height(cx + ((px + 0.5) / size - 0.5) * span, z);
   };
+  // Pre-populate row 0 so the top scanline never stays 0.0 and never draws a spurious white contour bar
+  heightsOf(0);
 
   const lakes = field.specialWaterZones().map((z) => ({
     ...z,
     rgb: new THREE.Color(z.color),
   }));
+  const hydrology = field.getHydrology();
 
   const paintRow = (py: number) => {
     heightsOf(py + 1);
-    const z = cz + (py / size - 0.5) * span;
+    const z = cz + ((py + 0.5) / size - 0.5) * span;
     const base = py * size;
     const up = Math.max(0, py - 1) * size;
     const down = Math.min(size - 1, py + 1) * size;
-    const dz = (down - up) / size;
+    const dz = Math.max(1, (down - up) / size);
     for (let px = 0; px < size; px++) {
-      const x = cx + (px / size - 0.5) * span;
+      const x = cx + ((px + 0.5) / size - 0.5) * span;
       const h = heights[base + px];
       const gx = ((heights[base + Math.min(size - 1, px + 1)] - heights[base + Math.max(0, px - 1)]) / (px === 0 || px === size - 1 ? cellBu : 2 * cellBu)) * RELIEF;
       const gz = ((heights[down + px] - heights[up + px]) / (dz * cellBu)) * RELIEF;
@@ -901,8 +955,14 @@ export function mapPainter(field: IslandField, size: number, span: number, cx = 
         // hillshade: lit where the ground faces the light
         const lit = (-gx * LX + LY - gz * LZ) / len;
         let m = 0.62 + 0.6 * lit;
-        // steep faces show their rock
-        const k = Math.max(0, Math.min(0.5, (slope - 0.4) * 1.2)) * 0.35;
+        const riverWater = hydrology ? hydrology.sample(x, z).inWater : 0;
+        if (riverWater > 0.14) {
+          // Flatten harsh canyon trench shadows over flowing river ribbons so streams read cleanly
+          const rk = smoothstep(0.14, 0.55, riverWater);
+          m = lerp(m, 1.02, rk * 0.82);
+        }
+        // steep faces show their rock (except inside luminous river channels)
+        const k = Math.max(0, Math.min(0.5, (slope - 0.4) * 1.2)) * 0.35 * (1 - Math.min(1, riverWater * 1.4));
         if (k > 0) {
           r += (slopeTone.r - r) * k;
           g += (slopeTone.g - g) * k;
@@ -911,7 +971,7 @@ export function mapPainter(field: IslandField, size: number, span: number, cx = 
         // where plants grow the ground is mottled like canopy seen from above
         field.weights(x, z, w);
         const leafy = Math.min(1, w.forest + w.jungle * 1.15 + w.taiga * 0.85 + w.swamp * 0.7 + w.meadow * 0.42);
-        if (leafy > 0.02) m *= 1 + field.canopyNoise(x, z) * (0.04 + 0.13 * leafy);
+        if (leafy > 0.02 && riverWater < 0.25) m *= 1 + field.canopyNoise(x, z) * (0.04 + 0.13 * leafy);
         // subtle paper grain
         m *= 1 + (((Math.sin(px * 12.9898 + py * 78.233) * 43758.5453) % 1) - 0.5) * 0.04;
         r *= m;

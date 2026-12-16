@@ -33,11 +33,12 @@ export type BiomeId =
   | 'glacier'  // the coldest end: ice is the ground, moraine rubble, nothing green
 
 export const TILE = 40; // world units per tile
+export const STAMP_LOCAL_SCALE = 0.78; // maps server [-22,22] local coords cleanly inside a 40 BU tile
 export const CHUNK = 10; // terrain chunk edge
 export const SUBDIV = 14; // height samples per chunk edge
 export const SEA = 0;
 /** BU beyond the frontier over which the land that is not opened yet falls away into sea */
-const EDGE_BAND = 14;
+const EDGE_BAND = 18;
 
 export interface WorldSettings {
   seed: number;
@@ -50,6 +51,36 @@ export function worldWithSeed(seed: number): WorldSettings {
 }
 
 export type WaterStyle = 'normal' | 'rainbow' | 'emerald' | 'rose' | 'celestial' | 'amber' | 'crystal';
+
+/** Explicit terrain stamp in tile-local meters (relative to tile center). */
+export type TerrainStamp =
+  | { type: 'plateau'; x: number; z: number; radius: number; height: number; blend?: number }
+  | { type: 'peak'; x: number; z: number; radius: number; height: number }
+  | { type: 'basin'; x: number; z: number; radius: number; depth: number }
+  | { type: 'path'; points: [number, number][]; width: number }
+  | { type: 'river_fall'; from: [number, number]; to: [number, number]; width: number; cliffDrop?: number }
+  | { type: 'cave'; x: number; z: number; dir: [number, number]; length: number; radius: number; crystal?: boolean };
+
+/** WorldClaw-style explicit spatial composition operation in tile-local meters. */
+export type LayoutPlacement =
+  | { op: 'hero_place'; model: string; at: [number, number]; yaw?: number; scale?: number; zone?: 'land' | 'shore' | 'water' | 'peak'; flattenRadius?: number }
+  | { op: 'cluster'; model: string; around: [number, number]; count: number; radius: number; spacing?: number; facing?: 'center' | 'outward' | 'random'; flattenRadius?: number }
+  | { op: 'line_along'; model: string; from: [number, number]; to: [number, number]; count: number; offset?: number; jitter?: number; facing?: 'along' | 'perpendicular' }
+  | { op: 'ring_around'; model: string; center: [number, number]; radius: number; count: number; facing?: 'inward' | 'outward' };
+
+/** Differentiated functional sub-region spec for multi-tile generations (extent 2..4). */
+export interface SubTilePlan {
+  role?: string;
+  name?: string;
+  biome?: BiomeId;
+  land?: number;
+  peak?: number;
+  rough?: number;
+  feature?: TileFeature;
+  stamps?: TerrainStamp[];
+  layout?: LayoutPlacement[];
+  props?: PropRule[];
+}
 
 export interface SpecialWaterZone {
   x: number;
@@ -101,6 +132,12 @@ export interface TileSpec {
   extent?: number;
   /** the AI's explanation for the auto-analyzed area size */
   extentWhy?: string;
+  /** explicit terrain stamps (plateaus, peaks, basins, paths, rivers, caves) in tile-local meters */
+  stamps?: TerrainStamp[];
+  /** explicit Scene Graph spatial layout rules executed before random natural scatter */
+  layout?: LayoutPlacement[];
+  /** differentiated functional sub-tile plans for multi-tile generations (extent 2..4) */
+  subtiles?: SubTilePlan[];
 }
 
 export interface Bridge {
@@ -238,7 +275,7 @@ function findOrigin(seed: number): { x: number; z: number } {
 
 /** 1 inside a tile's rounded footprint, falling smoothly to 0 over EDGE_BAND beyond its edge. */
 function coverage(x: number, z: number, t: TileState): number {
-  const corner = 11;
+  const corner = 15;
   const half = TILE * 0.5 - corner;
   const qx = Math.abs(x - t.x * TILE) - half;
   const qz = Math.abs(z - t.z * TILE) - half;
@@ -306,6 +343,8 @@ function lin(b: BiomeDef): LinearPalette {
   return p;
 }
 const SNOW = hexLin(0xfbfdff);
+const PATH_GRAVEL = hexLin(0xd4c8ae);
+const PATH_EDGE = hexLin(0xbca98b);
 const SEA_FLOOR = hexLin(0xd9cf9f);
 const SEA_FLOOR_DEEP = hexLin(0x6f8a86);
 /** one water colour for the whole map: water does not change with the biome it touches */
@@ -346,6 +385,25 @@ export class IslandField {
   private overrides = new Map<number, Float32Array>();
   /** sand causeways that keep every generated tile reachable on foot */
   private bridges: Bridge[] = [];
+  /** world-space terrain height stamps compiled from all tiles' spec.stamps */
+  private heightStamps: (
+    | { type: 'plateau'; wx: number; wz: number; r: number; h: number; blend: number; outer: number }
+    | { type: 'peak'; wx: number; wz: number; r: number; h: number }
+    | { type: 'basin'; wx: number; wz: number; r: number; depth: number }
+  )[] = [];
+  /** world-space walkable gravel paths compiled from tiles' path stamps */
+  private pathStamps: { pts: [number, number][]; halfW: number; minX: number; maxX: number; minZ: number; maxZ: number }[] = [];
+  private stampBounds = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+  /** optional hydrology field (rivers + waterfalls) carving riverbeds & coloring wet banks */
+  private hydrology: {
+    carve(x: number, z: number, rawH: number): number;
+    sample(x: number, z: number): { inWater: number; bankWet: number; waterY: number; dist: number };
+  } | null = null;
+  /** optional 3D cave field used by terrain chunk builder to open walkable mouths & skylights */
+  private caves: {
+    shouldCutTriangle(cx: number, cz: number): boolean;
+    isNearEntrance(x: number, z: number, pad?: number): boolean;
+  } | null = null;
   private _frontier: FrontierTile[] | null = null;
   private _col = new Float64Array(3);
 
@@ -473,9 +531,140 @@ export class IslandField {
     if (br) t.bridge = { ax: br.ax, az: br.az, bx: br.bx, bz: br.bz, width: spec.bridgeWidth ?? 9 };
     this.tiles.set(key, t);
     this.bridges = [...this.tiles.values()].filter((x) => x.bridge).map((x) => x.bridge as Bridge);
+    this.rebuildStampsIndex();
     this.summarize(t, steer);
     if (bump) this.touch();
     return t;
+  }
+
+  /** Appends a terrain stamp (e.g. an auto-flattened building plateau from SpatialReferee) to an existing tile. */
+  appendTileStamp(tx: number, tz: number, stamp: TerrainStamp): boolean {
+    const t = this.tiles.get(tileKey(tx, tz));
+    if (!t) return false;
+    const list = t.spec.stamps ? [...t.spec.stamps, stamp] : [stamp];
+    t.spec = { ...t.spec, stamps: list };
+    this.rebuildStampsIndex();
+    this._sx = NaN;
+    this.touch();
+    return true;
+  }
+
+  private rebuildStampsIndex(): void {
+    this.heightStamps.length = 0;
+    this.pathStamps.length = 0;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+
+    for (const t of this.tiles.values()) {
+      const stamps = t.spec.stamps;
+      if (!stamps || !stamps.length) continue;
+      const cx = t.x * TILE;
+      const cz = t.z * TILE;
+      // Scale server-authored [-22, 22] local coords cleanly into TILE=40 footprint (factor 0.78 -> [-17.2, 17.2])
+      for (const s of stamps) {
+        if (s.type === 'plateau') {
+          const wx = cx + s.x * STAMP_LOCAL_SCALE;
+          const wz = cz + s.z * STAMP_LOCAL_SCALE;
+          const r = Math.max(2.5, Math.min(16, s.radius));
+          const blend = Math.max(1.5, Math.min(9, s.blend ?? 4.0));
+          const outer = r + blend;
+          this.heightStamps.push({ type: 'plateau', wx, wz, r, h: s.height, blend, outer });
+          minX = Math.min(minX, wx - outer);
+          maxX = Math.max(maxX, wx + outer);
+          minZ = Math.min(minZ, wz - outer);
+          maxZ = Math.max(maxZ, wz + outer);
+        } else if (s.type === 'peak') {
+          const wx = cx + s.x * STAMP_LOCAL_SCALE;
+          const wz = cz + s.z * STAMP_LOCAL_SCALE;
+          const r = Math.max(4, Math.min(20, s.radius));
+          this.heightStamps.push({ type: 'peak', wx, wz, r, h: s.height });
+          minX = Math.min(minX, wx - r);
+          maxX = Math.max(maxX, wx + r);
+          minZ = Math.min(minZ, wz - r);
+          maxZ = Math.max(maxZ, wz + r);
+        } else if (s.type === 'basin') {
+          const wx = cx + s.x * STAMP_LOCAL_SCALE;
+          const wz = cz + s.z * STAMP_LOCAL_SCALE;
+          const r = Math.max(3, Math.min(16, s.radius));
+          this.heightStamps.push({ type: 'basin', wx, wz, r, depth: s.depth });
+          minX = Math.min(minX, wx - r);
+          maxX = Math.max(maxX, wx + r);
+          minZ = Math.min(minZ, wz - r);
+          maxZ = Math.max(maxZ, wz + r);
+        } else if (s.type === 'path' && Array.isArray(s.points) && s.points.length >= 2) {
+          const pts: [number, number][] = s.points.map(([px, pz]) => [cx + px * STAMP_LOCAL_SCALE, cz + pz * STAMP_LOCAL_SCALE]);
+          const halfW = Math.max(0.9, Math.min(3.2, (s.width || 2.6) * 0.5));
+          let pMinX = Infinity, pMaxX = -Infinity, pMinZ = Infinity, pMaxZ = -Infinity;
+          for (const [px, pz] of pts) {
+            pMinX = Math.min(pMinX, px - halfW - 2.2);
+            pMaxX = Math.max(pMaxX, px + halfW + 2.2);
+            pMinZ = Math.min(pMinZ, pz - halfW - 2.2);
+            pMaxZ = Math.max(pMaxZ, pz + halfW + 2.2);
+          }
+          this.pathStamps.push({ pts, halfW, minX: pMinX, maxX: pMaxX, minZ: pMinZ, maxZ: pMaxZ });
+          minX = Math.min(minX, pMinX);
+          maxX = Math.max(maxX, pMaxX);
+          minZ = Math.min(minZ, pMinZ);
+          maxZ = Math.max(maxZ, pMaxZ);
+        }
+      }
+    }
+    this.stampBounds = { minX, maxX, minZ, maxZ };
+  }
+
+  /** Returns 0..1 blend weight for gravel walking paths authored by `path` terrain stamps. */
+  pathFactor(x: number, z: number): number {
+    if (!this.pathStamps.length) return 0;
+    if (x < this.stampBounds.minX || x > this.stampBounds.maxX || z < this.stampBounds.minZ || z > this.stampBounds.maxZ) return 0;
+    let best = 0;
+    for (let i = 0; i < this.pathStamps.length; i++) {
+      const ps = this.pathStamps[i];
+      if (x < ps.minX || x > ps.maxX || z < ps.minZ || z > ps.maxZ) continue;
+      let d2 = Infinity;
+      const pts = ps.pts;
+      for (let k = 0; k < pts.length - 1; k++) {
+        const ax = pts[k][0], az = pts[k][1];
+        const vx = pts[k + 1][0] - ax, vz = pts[k + 1][1] - az;
+        const l2 = vx * vx + vz * vz;
+        const t = l2 > 1e-6 ? clamp01(((x - ax) * vx + (z - az) * vz) / l2) : 0;
+        const dx = x - (ax + vx * t);
+        const dz = z - (az + vz * t);
+        const cur = dx * dx + dz * dz;
+        if (cur < d2) d2 = cur;
+      }
+      const outer = ps.halfW + 0.9;
+      if (d2 < outer * outer) {
+        const d = Math.sqrt(d2);
+        const f = 1 - smoothstep(ps.halfW * 0.55, outer, d);
+        if (f > best) best = f;
+      }
+    }
+    return best;
+  }
+
+  /** True when `(x, z)` lies inside a stamped path corridor (trees & rocks must keep clear). */
+  isOnPath(x: number, z: number, pad = 0.75): boolean {
+    if (!this.pathStamps.length) return false;
+    if (x < this.stampBounds.minX - pad || x > this.stampBounds.maxX + pad || z < this.stampBounds.minZ - pad || z > this.stampBounds.maxZ + pad) return false;
+    for (let i = 0; i < this.pathStamps.length; i++) {
+      const ps = this.pathStamps[i];
+      if (x < ps.minX - pad || x > ps.maxX + pad || z < ps.minZ - pad || z > ps.maxZ + pad) continue;
+      const pts = ps.pts;
+      const lim = ps.halfW + pad;
+      const lim2 = lim * lim;
+      for (let k = 0; k < pts.length - 1; k++) {
+        const ax = pts[k][0], az = pts[k][1];
+        const vx = pts[k + 1][0] - ax, vz = pts[k + 1][1] - az;
+        const l2 = vx * vx + vz * vz;
+        const t = l2 > 1e-6 ? clamp01(((x - ax) * vx + (z - az) * vz) / l2) : 0;
+        const dx = x - (ax + vx * t);
+        const dz = z - (az + vz * t);
+        if (dx * dx + dz * dz < lim2) return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -543,6 +732,9 @@ export class IslandField {
   clear() {
     this.tiles.clear();
     this.bridges = [];
+    this.heightStamps.length = 0;
+    this.pathStamps.length = 0;
+    this.stampBounds = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
     this.overrides.clear();
     this.touch();
   }
@@ -614,10 +806,10 @@ export class IslandField {
       this._sx = NaN; // a look past the mist must not be mistaken for the place itself
     }
 
-    // Gentle organic domain warp bends tile boundaries into natural curving peninsulas,
-    // bays, and biome transitions instead of straight horizontal/vertical grid lines.
-    const wx = x + this.coast.noise(x * 0.022 + 3.1, z * 0.022 - 1.7) * 8.0;
-    const wz = z + this.coast.noise(x * 0.022 - 11.4, z * 0.022 + 7.9) * 8.0;
+    // Smooth organic domain warp bends tile borders into sweeping peninsulas and coves
+    // rather than straight horizontal/vertical grid walls or boxy cutout holes.
+    const wx = x + this.coast.noise(x * 0.017 + 3.1, z * 0.017 - 1.7) * 10.5;
+    const wz = z + this.coast.noise(x * 0.017 - 11.4, z * 0.017 + 7.9) * 10.5;
 
     const fx = wx / TILE;
     const fz = wz / TILE;
@@ -669,7 +861,8 @@ export class IslandField {
     let sumVolc = 0;
     let landW = 0;
     let sumLand = 0;
-    let authoredPot = -Infinity;
+    let authoredMass = 0;
+    let authoredPeakSum = 0;
     let authoredBlend = 0;
     for (let i = 0; i < n; i++) {
       const t = this._tiles[i]!;
@@ -684,24 +877,26 @@ export class IslandField {
         landW += w;
         sumLand += (t.spec.land - 0.56) * w;
         if ((t.spec.source === 'ai' || t.spec.source === 'local') && t.spec.land >= 0.45) {
-          // Cohesive island shelf across the full authored tile footprint so newly generated
-          // 1-4 tile regions over deep open ocean rise cleanly above sea level, merge across
-          // shared tile edges without gaps, and slope naturally into walkable beaches.
+          // Smooth metaball continent union across adjacent authored tiles:
+          // fuses neighboring tiles seamlessly across shared borders and L-corners with zero
+          // pinched bead waists or square holes, while keeping outer shorelines naturally curved.
           const isLake = t.feature?.type === 'lake';
-          const half = TILE * (isLake ? 0.74 : 0.7);
+          const half = TILE * (isLake ? 0.88 : 0.86);
           const rx = isLake && t.feature ? x - t.feature.x : wx - t.x * TILE;
           const rz = isLake && t.feature ? z - t.feature.z : wz - t.z * TILE;
           const dr = Math.hypot(rx, rz) / Math.max(1, half);
-          const coveNoise = this.coast.noise(gx * 0.045 - 3.7, gz * 0.045 + 5.1) * (isLake ? 0.08 : 0.11);
-          const shoreMask = 1 - smoothstep(isLake ? 0.58 : 0.48, 1.02, dr + coveNoise);
-          const dome = Math.pow(Math.max(0, shoreMask), isLake ? 0.68 : 0.78);
-          const peakPot = Math.max(0.62, t.spec.land * 1.48);
-          const candidatePot = lerp(-0.34, peakPot, dome);
-          authoredPot = Math.max(authoredPot, candidatePot);
-          const blend = smoothstep(1.1, 0.74, dr + coveNoise * 0.45);
+          const coveNoise =
+            this.coast.noise(gx * 0.028 - 3.7, gz * 0.028 + 5.1) * (isLake ? 0.08 : 0.13) +
+            this.coast.noise(gx * 0.068 + 2.3, gz * 0.068 - 4.9) * 0.05;
+          const shoreMask = 1 - smoothstep(isLake ? 0.48 : 0.36, 1.06, dr + coveNoise);
+          const dome = Math.pow(Math.max(0, shoreMask), isLake ? 0.66 : 0.72);
+          const peakPot = Math.max(0.68, t.spec.land * 1.52);
+          authoredMass += dome;
+          authoredPeakSum += peakPot * dome;
+          const blend = smoothstep(1.14, 0.70, dr + coveNoise * 0.45);
           authoredBlend = Math.max(authoredBlend, blend);
-          if (dr < 0.96) {
-            mask = Math.max(mask, smoothstep(1.0, 0.72, dr));
+          if (dr < 1.02) {
+            mask = Math.max(mask, smoothstep(1.06, 0.68, dr));
           }
         }
       }
@@ -718,7 +913,10 @@ export class IslandField {
       pot += (sumLand / Math.max(1, landW)) * 2.55 * Math.min(1, landW) + edgeOrganic;
     }
     if (authoredBlend > 1e-4) {
-      // Lift newly authored islands smoothly above sea level with natural coastal beaches
+      // Metaball saturation fuses adjacent tiles into one smooth continuous landmass
+      const avgPeak = authoredMass > 1e-4 ? authoredPeakSum / authoredMass : 0.8;
+      const fused = 1 - Math.exp(-authoredMass * 1.95);
+      const authoredPot = lerp(-0.36, avgPeak, fused);
       pot = lerp(pot, Math.max(pot, authoredPot), authoredBlend);
     }
 
@@ -940,8 +1138,43 @@ export class IslandField {
 
   // ------------------------------------------------------------------ height
 
+  setHydrology(
+    h: {
+      carve(x: number, z: number, rawH: number): number;
+      sample(x: number, z: number): { inWater: number; bankWet: number; waterY: number; dist: number };
+    } | null,
+  ) {
+    this.hydrology = h;
+  }
+
+  getHydrology() {
+    return this.hydrology;
+  }
+
+  setCaves(
+    c: {
+      shouldCutTriangle(cx: number, cz: number): boolean;
+      isNearEntrance(x: number, z: number, pad?: number): boolean;
+    } | null,
+  ) {
+    this.caves = c;
+  }
+
+  getCaves() {
+    return this.caves;
+  }
+
+  /** Base height without river carving — used by `HydrologyField.plan()` to trace rivers cleanly. */
+  rawHeight(x: number, z: number): number {
+    return this.computeHeight(x, z, false);
+  }
+
   /** Height in BU. Sea level is 0. */
   height(x: number, z: number): number {
+    return this.computeHeight(x, z, true);
+  }
+
+  private computeHeight(x: number, z: number, applyHydrology: boolean): number {
     if (this.overrides.size) {
       const cx = Math.floor(x / CHUNK);
       const cz = Math.floor(z / CHUNK);
@@ -997,8 +1230,8 @@ export class IslandField {
       extra += this._dune * (0.5 + 0.5 * Math.sin(ph)) * 1.25;
     }
     let relief = this._peak * Math.pow(h01, 1.25) * 1.15 + n2 * (0.7 + this._rough * 2.0) + extra;
-    // a fen barely rises above the tide: broad hollows drop below it and fill with water
-    if (this._pool > 0) relief = lerp(relief, 0.25 + n1 * 1.9 + n2 * 1.1, this._pool);
+    // a fen barely rises above the tide: broad gentle marsh pools instead of sharp pinhole pits
+    if (this._pool > 0) relief = lerp(relief, 0.55 + n1 * 1.45 + n2 * 0.85, this._pool);
     // volcanic ground heaps itself up into cones
     const v = this._wB.volcanic;
     if (v > 0.02) relief += v * v * (4.5 + 5 * Math.pow(h01, 2.2));
@@ -1008,7 +1241,7 @@ export class IslandField {
       const ft = t.feature;
       if (!ft) continue;
       const d = Math.hypot(x - ft.x, z - ft.z) / ft.r;
-      if (d >= 1.25) continue;
+      if (d >= (ft.type === 'pond' ? 1.65 : 1.25)) continue;
       const w = this._w[i];
       if (ft.type === 'volcano') {
         const flank = Math.pow(smoothstep(1.25, 0.3, d), 1.15);
@@ -1023,9 +1256,18 @@ export class IslandField {
         const rim = smoothstep(1.45, 1.02, d) * smoothstep(0.76, 1.02, d);
         relief += w * 2.2 * rim;
       } else {
-        // Inland freshwater pond basin that dips cleanly below sea level
-        const bowl = smoothstep(1.15, 0.25, d);
-        relief -= w * (ft.h + 4.4) * bowl;
+        // Organic curved freshwater lagoon/pond with gently sloping natural shores (zero cookie-cutter round holes)
+        const ang = (t.key % 7) * 0.45 + 0.35;
+        const cs = Math.cos(ang);
+        const sn = Math.sin(ang);
+        const lx = ((x - ft.x) * cs - (z - ft.z) * sn) / (ft.r * 1.48);
+        const lz = ((x - ft.x) * sn + (z - ft.z) * cs) / (ft.r * 0.92);
+        const organic = this.coast.noise(x * 0.068 + 2.3, z * 0.068 - 3.1) * 0.28;
+        const dp = Math.hypot(lx, lz) + organic;
+        if (dp < 1.25) {
+          const bowl = smoothstep(1.22, 0.24, dp);
+          relief -= w * (ft.h + 4.1) * bowl;
+        }
       }
     }
 
@@ -1072,6 +1314,60 @@ export class IslandField {
       if (d >= reach) continue;
       const across = 1 - smoothstep(half * 0.4, reach, d);
       out = smoothMax(out, lerp(-0.6, 1.2, across), 1.2);
+    }
+
+    // Explicit WorldClaw-style Terrain Stamps (peaks, basins, flattened plateaus, graded paths)
+    if (
+      (this.heightStamps.length || this.pathStamps.length) &&
+      x >= this.stampBounds.minX &&
+      x <= this.stampBounds.maxX &&
+      z >= this.stampBounds.minZ &&
+      z <= this.stampBounds.maxZ
+    ) {
+      let platW = 0;
+      let platH = 0;
+      let platMaxK = 0;
+      for (let i = 0; i < this.heightStamps.length; i++) {
+        const s = this.heightStamps[i];
+        if (s.type === 'peak') {
+          const d = Math.hypot(x - s.wx, z - s.wz);
+          if (d < s.r) {
+            const k = Math.pow(smoothstep(s.r, 0, d), 1.45);
+            out = Math.max(out, lerp(out, s.h, k));
+          }
+        } else if (s.type === 'basin') {
+          const d = Math.hypot(x - s.wx, z - s.wz);
+          if (d < s.r) {
+            const k = smoothstep(s.r, s.r * 0.22, d);
+            const floor = SEA - s.depth * 0.65;
+            out = lerp(out, Math.min(out, floor), k);
+          }
+        } else if (s.type === 'plateau') {
+          const d = Math.hypot(x - s.wx, z - s.wz);
+          if (d < s.outer) {
+            const k = d <= s.r * 0.72 ? 1 : 1 - smoothstep(s.r * 0.72, s.outer, d);
+            // Order-independent priority weighting: flat inner pad cores dominate over neighbor skirts
+            const pw = k >= 0.999 ? 24 : k * k * k;
+            platW += pw;
+            platH += s.h * pw;
+            if (k > platMaxK) platMaxK = k;
+          }
+        }
+      }
+      if (platW > 1e-6) {
+        out = lerp(out, platH / platW, platMaxK);
+      }
+      if (this.pathStamps.length && out > 0.35) {
+        const pf = this.pathFactor(x, z);
+        if (pf > 0.01) {
+          // Gently grade road crown to reduce jagged bumps along walkways
+          out = lerp(out, Math.max(0.85, out - 0.14), pf * 0.55);
+        }
+      }
+    }
+
+    if (applyHydrology && this.hydrology && out > -1.5) {
+      out = this.hydrology.carve(x, z, out);
     }
     return out;
   }
@@ -1215,6 +1511,35 @@ export class IslandField {
       g *= lerp(1, t.tint[1], k);
       b *= lerp(1, t.tint[2], k);
     }
+    if (this.hydrology && h > -1.0) {
+      const hs = this.hydrology.sample(x, z);
+      if (hs.bankWet > 0.02) {
+        // Damp mossy green banks & dark wet river pebbles in the channel
+        const mossK = hs.bankWet * (1 - hs.inWater * 0.65) * 0.42;
+        r = lerp(r, 0.14, mossK);
+        g = lerp(g, 0.34, mossK);
+        b = lerp(b, 0.16, mossK);
+        if (hs.inWater > 0.05) {
+          const bedK = hs.inWater * 0.62;
+          r = lerp(r, 0.11, bedK);
+          g = lerp(g, 0.16, bedK);
+          b = lerp(b, 0.18, bedK);
+        }
+      }
+    }
+    if (this.pathStamps.length && h > 0.25) {
+      const pf = this.pathFactor(x, z);
+      if (pf > 0.02) {
+        const pebble = 0.94 + fine * 0.1;
+        const edgeMix = smoothstep(0.1, 0.72, pf);
+        const pr = lerp(PATH_EDGE[0], PATH_GRAVEL[0], edgeMix) * pebble;
+        const pg = lerp(PATH_EDGE[1], PATH_GRAVEL[1], edgeMix) * pebble;
+        const pb = lerp(PATH_EDGE[2], PATH_GRAVEL[2], edgeMix) * pebble;
+        r = lerp(r, pr, pf * 0.88);
+        g = lerp(g, pg, pf * 0.88);
+        b = lerp(b, pb, pf * 0.88);
+      }
+    }
     const k = 1 + fine * 0.045;
     out[0] = r * k;
     out[1] = g * k;
@@ -1226,7 +1551,7 @@ export class IslandField {
   mapColor(x: number, z: number, h: number, out: Float32Array): Float32Array {
     this.sample(x, z);
     const c = this._col;
-    if (h < 0.2) {
+    if (h < 0.02) {
       const shallow = clamp01(1 + h / 1.8);
       mix3(MAP_SHORE, MAP_SHALLOW, smoothstep(0, 1, shallow), c);
       const deep = h < 0 ? clamp01(Math.pow(-h / 7.5, 0.72)) : 0;
@@ -1247,8 +1572,13 @@ export class IslandField {
     const shoreT = smoothstep(0.2, 1.0, h);
     const add = (id: BiomeId, k: number) => {
       if (k <= 1e-4) return;
-      const p = lin(BIOMES[id]);
+      const def = BIOMES[id];
+      const p = lin(def);
       mix3(p.mapLow, p.mapHigh, hi, c);
+      if (def.snowline < 50) {
+        const ts = smoothstep(def.snowline - 0.5, def.snowline + 1.2, h);
+        if (ts > 0) blend3(c, SNOW, ts);
+      }
       const sr = lerp(p.mapShore[0], c[0], shoreT);
       const sg = lerp(p.mapShore[1], c[1], shoreT);
       const sb = lerp(p.mapShore[2], c[2], shoreT);
@@ -1287,6 +1617,25 @@ export class IslandField {
       r = lerp(r, SNOW[0], ts);
       g = lerp(g, SNOW[1], ts);
       b = lerp(b, SNOW[2], ts);
+    }
+    if (this.hydrology && h > 0.1) {
+      const hs = this.hydrology.sample(x, z);
+      if (hs.inWater > 0.12) {
+        // Crisp freshwater turquoise ribbon on minimap and WorldMap
+        const rk = smoothstep(0.12, 0.62, hs.inWater);
+        r = lerp(r, 0.16, rk);
+        g = lerp(g, 0.56, rk);
+        b = lerp(b, 0.66, rk);
+      }
+    }
+    if (this.pathStamps.length && h > 0.25) {
+      const pf = this.pathFactor(x, z);
+      if (pf > 0.18) {
+        const pk = smoothstep(0.18, 0.74, pf) * 0.44;
+        r = lerp(r, PATH_GRAVEL[0], pk);
+        g = lerp(g, PATH_GRAVEL[1], pk);
+        b = lerp(b, PATH_GRAVEL[2], pk);
+      }
     }
     out[0] = r;
     out[1] = g;
