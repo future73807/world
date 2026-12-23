@@ -16,7 +16,7 @@ export default defineConfig({
   },
   server: {
     host: '127.0.0.1',
-    port: Number(env.PORT || 3000),
+    port: Number(env.PORT || 5173),
     strictPort: false,
     allowedHosts: true,
     // used only if Vite is launched standalone outside server/index.mjs --dev

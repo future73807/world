@@ -79,6 +79,7 @@ export class CaveField {
     heightFn: (x: number, z: number) => number,
     slopeFn: (x: number, z: number) => number,
     seed: number,
+    hydrology?: { sample(x: number, z: number): { inWater: number; bankWet: number; dist: number } } | null,
   ): void {
     this.clear();
     if (!tiles.length) return;
@@ -104,13 +105,18 @@ export class CaveField {
           const mx = cx + gx * 11 + (rng() - 0.5) * 4;
           const mz = cz + gz * 11 + (rng() - 0.5) * 4;
           const spawnDist = Math.hypot(mx, mz - 12);
-          if (spawnDist < 14) continue;
+          if (spawnDist < 16) continue;
+          // Keep caves strictly away from rivers, alpine tarns, and waterfall plunge pools
+          if (hydrology) {
+            const hs = hydrology.sample(mx, mz);
+            if (hs.inWater > 0.01 || hs.bankWet > 0.04 || hs.dist < 10.5) continue;
+          }
 
           const my = heightFn(mx, mz);
           if (my < 2.2 || my > 9.5) continue;
 
           const sl = slopeFn(mx, mz);
-          if (sl < 0.16 || sl > 0.78) continue;
+          if (sl < 0.18 || sl > 0.78) continue;
 
           const d = 3.0;
           const gxH = heightFn(mx + d, mz) - heightFn(mx - d, mz);
@@ -124,7 +130,13 @@ export class CaveField {
           const hallH = heightFn(mx + inX * 17, mz + inZ * 17);
           const frontH = heightFn(mx - inX * 5, mz - inZ * 5);
           if (frontH < SEA + 0.6) continue;
-          if (midH < my + 2.6 || hallH < my + 3.2) continue;
+          if (midH < my + 2.8 || hallH < my + 3.4) continue;
+          // Confirm entrance apron & forward tunnel path stay clear of river water
+          if (hydrology) {
+            const fhs = hydrology.sample(mx - inX * 3.5, mz - inZ * 3.5);
+            const mhs = hydrology.sample(mx + inX * 7.5, mz + inZ * 7.5);
+            if (fhs.inWater > 0.01 || fhs.bankWet > 0.08 || mhs.inWater > 0.01) continue;
+          }
 
           const theme: CaveTheme =
             t.biome === 'snow' || t.biome === 'glacier' || t.biome === 'tundra' || t.biome === 'highland'
@@ -170,14 +182,14 @@ export class CaveField {
 
       for (let i = 0; i <= segCount; i++) {
         const t = i / segCount;
-        const along = -1.2 + t * (totalLen + 1.2);
+        const along = -0.65 + t * (totalLen + 0.65);
         const bend = Math.sin(t * Math.PI) * 2.4 * curveSign;
         const nx = c.mouthX + c.inDirX * along + rightX * bend;
         const nz = c.mouthZ + c.inDirZ * along + rightZ * bend;
-        const ny = Math.max(SEA + 0.9, c.mouthY - 0.15 - t * 0.85);
+        const ny = Math.max(SEA + 0.9, c.mouthY - 0.12 - t * 0.85);
         const isHall = t > 0.78;
         const radius = isHall ? lerp(3.0, 5.6, (t - 0.78) / 0.22) : lerp(2.55, 2.95, Math.sin(t * Math.PI));
-        const ceilH = isHall ? lerp(3.8, 5.4, (t - 0.78) / 0.22) : lerp(3.2, 3.6, Math.sin(t * Math.PI));
+        const ceilH = isHall ? lerp(3.8, 5.4, (t - 0.78) / 0.22) : lerp(3.35, 3.7, Math.sin(t * Math.PI));
         spine.push({ x: nx, y: ny, z: nz, radius, ceilH });
       }
 
@@ -344,11 +356,13 @@ export class CaveField {
     for (let i = 0; i < this.caves.length; i++) {
       const c = this.caves[i];
       if (cx < c.minX || cx > c.maxX || cz < c.minZ || cz > c.maxZ) continue;
-      // Cut strictly inside the recessed tunnel interior (shifted +1.6 BU inward so outer terrain stays intact!)
-      const px = c.mouthX + c.inDirX * 1.65;
-      const pz = c.mouthZ + c.inDirZ * 1.65;
-      // Keep cave mouth cleanly framed by rock collar; avoid punching jagged skylight holes into open hillsides
-      if (Math.hypot(cx - px, cz - pz) < c.mouthRadius * 0.78) return true;
+      // Cut cleanly across the full arched doorway tunnel envelope so no hillside curtain hangs across the entrance,
+      // while remaining tightly tucked behind the wide layered buttress walls & overhead lintel stones.
+      const rx = cx - c.mouthX;
+      const rz = cz - c.mouthZ;
+      const along = rx * c.inDirX + rz * c.inDirZ;
+      const side = Math.abs(-rx * c.inDirZ + rz * c.inDirX);
+      if (along >= -0.35 && along <= 6.2 && side < c.mouthRadius * 0.88) return true;
     }
     return false;
   }
@@ -491,8 +505,8 @@ const CAVE_POOL_FRAG = /* glsl */ `
     vec3 deepCol = vec3(0.09, 0.44, 0.54);
     vec3 glowCol = vec3(0.38, 0.88, 0.92);
     vec3 col = mix(deepCol, glowCol, caustic * 0.65 + (1.0 - r) * 0.22);
-    // Organic soft shore feathering so pool blends smoothly into cave stone floor
-    float alpha = (1.0 - smoothstep(0.55, 0.98, r)) * (0.76 + caustic * 0.18);
+    // Organic soft shore feathering so pool blends smoothly into cave stone floor with ZERO sharp square/straight cut
+    float alpha = (1.0 - smoothstep(0.28, 0.88, r)) * (0.72 + caustic * 0.18);
     if (alpha < 0.02) discard;
     gl_FragColor = vec4(col, alpha);
   }
@@ -511,27 +525,29 @@ export class CaveWorld {
   constructor() {
     this.group.name = 'Caves_World';
 
-    // Smooth-weighted stratified cavern rock with warm atmospheric ambient floor (never pitch-black polygons)
+    // Smooth-weighted stratified cavern rock with crisp moody slate depth (readable stone, never pinched dome fans!)
     this.shellMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
+      emissive: 0x0f181c,
+      emissiveIntensity: 0.28,
       flatShading: false,
-      roughness: 0.90,
-      metalness: 0.03,
+      roughness: 0.94,
+      metalness: 0.02,
       side: THREE.DoubleSide,
     });
 
     this.boulderMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       flatShading: false,
-      roughness: 0.84,
+      roughness: 0.88,
       metalness: 0.03,
     });
 
     this.mossMat = new THREE.MeshStandardMaterial({
-      color: 0x4ae8c6,
-      emissive: 0x24b89e,
-      emissiveIntensity: 0.82,
-      roughness: 0.72,
+      color: 0x4bc8a8,
+      emissive: 0x1e8c74,
+      emissiveIntensity: 0.42,
+      roughness: 0.82,
       flatShading: false,
     });
 
@@ -612,12 +628,18 @@ export class CaveWorld {
       // 4. Grounded & wall-anchored cavern ecology: soft pool, moss cushions, stalactites, pointed crystal geodes
       this.populateCaveInterior(cg, c, mouthTerrainCol, rng);
 
-      // 5. Warm-cool balanced local PointLights (hall + mid-tunnel) so interior contours read clearly
-      const lightColor = c.theme === 'crystal' ? 0x8ce0ff : c.theme === 'dripstone' ? 0xffdfb0 : 0x7ef5dc;
-      const pt = new THREE.PointLight(lightColor, 1.85, 24, 1.25);
-      pt.position.set(c.hallX, c.hallY + c.hallCeilH * 0.65, c.hallZ);
+      // 5. Balanced physical PointLights: warm amber-cyan depth contrast without washing out the stone ceiling
+      const lightColor = c.theme === 'crystal' ? 0x8ad8ff : c.theme === 'dripstone' ? 0xffdfa8 : 0x7ee8ce;
+      const pt = new THREE.PointLight(lightColor, 14.5, 24, 1.55);
+      pt.position.set(c.hallX, c.hallY + c.hallCeilH * 0.52, c.hallZ);
       cg.add(pt);
       this.caveLights.push({ light: pt, x: c.hallX, z: c.hallZ });
+
+      const mid = c.spine[Math.min(c.spine.length - 2, 2)];
+      const midPt = new THREE.PointLight(0xffe6c0, 6.2, 15, 1.7);
+      midPt.position.set(mid.x, mid.y + 1.6, mid.z);
+      cg.add(midPt);
+      this.caveLights.push({ light: midPt, x: mid.x, z: mid.z });
 
       this.group.add(cg);
     }
@@ -664,8 +686,7 @@ export class CaveWorld {
         const ang = (r / radialSegs) * Math.PI * 2;
         const sinA = Math.sin(ang);
         const cosA = Math.cos(ang);
-        const jitter = 0.93 + Math.sin(i * 2.4 + r * 1.8 + c.id) * 0.08;
-        // Slightly tuck ring 0 (outer mouth) into the hillside slope so it blends seamlessly
+        const jitter = 0.88 + Math.sin(i * 2.4 + r * 1.8 + c.id) * 0.10;
         const horizOff = sinA * n.radius * jitter;
         let vertOff: number;
         if (cosA > 0.35) {
@@ -679,14 +700,15 @@ export class CaveWorld {
         let vy = n.y + vertOff;
         const vz = n.z + rz * horizOff;
 
-        // Smoothly hug outer hillside ground on the floor of ring 0 so there is ZERO gap under the cave mouth!
         if (i === 0 && cosA > 0.25 && heightFn) {
           vy = lerp(vy, heightFn(vx, vz) - 0.04, 0.72);
         }
         positions.push(vx, vy, vz);
 
         col.copy(rockTop).lerp(rockMid, smoothstep(0.0, 0.45, depthT)).lerp(rockDeep, smoothstep(0.45, 1.0, depthT));
-        const strata = 0.92 + Math.sin(vy * 1.9 + depthT * 3.0) * 0.07 + (rng() - 0.5) * 0.05;
+        // Distinct slightly lighter dry stone floor so player, pebbles & crystal geodes read cleanly on solid ground
+        if (cosA > 0.35) col.multiplyScalar(1.22);
+        const strata = 0.90 + Math.sin(vy * 2.2 + depthT * 3.5) * 0.09 + (rng() - 0.5) * 0.06;
         col.multiplyScalar(strata);
         colors.push(col.r, col.g, col.b);
       }
@@ -696,8 +718,7 @@ export class CaveWorld {
         const row0 = i * stride;
         const row1 = (i + 1) * stride;
         for (let r = 0; r < radialSegs; r++) {
-          const isSkyHole = i === sp.length - 2 && r >= 8 && r <= 10;
-          if (isSkyHole) continue;
+          // Seal hall ceiling completely — zero un-cut hillside sky-void leaks inside the cave
           indices.push(row0 + r, row0 + r + 1, row1 + r);
           indices.push(row0 + r + 1, row1 + r + 1, row1 + r);
         }
@@ -741,59 +762,130 @@ export class CaveWorld {
   ): void {
     const rx = -c.inDirZ;
     const rz = c.inDirX;
-    // Horseshoe arch of 11 smooth-sculpted biome-tinted boulders organically embedded into the hillside
-    const count = 11;
-    for (let i = 0; i < count; i++) {
-      const frac = i / (count - 1);
-      const ang = lerp(-0.08, Math.PI + 0.08, frac);
-      const side = Math.cos(ang) * (c.mouthRadius + 0.42);
-      const archUp = Math.sin(ang) * (c.mouthRadius * 1.25);
-      const fwd = 0.65 + (rng() - 0.5) * 0.55;
-      const bx = c.mouthX + rx * side + c.inDirX * fwd;
-      const bz = c.mouthZ + rz * side + c.inDirZ * fwd;
-      const groundY = heightFn ? heightFn(bx, bz) : c.mouthY;
-      // Anchor the lowest flank rocks directly into the hillside ground; arch crown spans overhead
-      const by = frac < 0.2 || frac > 0.8 ? groundY + archUp * 0.55 - 0.15 : c.mouthY + archUp + 0.22;
-      const size = (i === 5 ? 1.48 : 1.02) + rng() * 0.34;
-      const rock = this.makeSculptedCaveBoulder(size, c.theme, terrainCol, rng);
-      rock.position.set(bx, by, bz);
+    const yaw = Math.atan2(c.inDirX, c.inDirZ);
+
+    // 1. Wide layered buttress walls gripping deeply into the hillside on both flanks
+    //    and extending back to +4.8 BU to seal the entire terrain cut seam from every angle.
+    for (const side of [-1, 1]) {
+      for (let d = 0; d < 4; d++) {
+        const along = -0.3 + d * 1.45;
+        const lat = side * (c.mouthRadius * (d === 0 ? 1.02 : 0.94) + 0.35 + rng() * 0.15);
+        const bx = c.mouthX + rx * lat + c.inDirX * along;
+        const bz = c.mouthZ + rz * lat + c.inDirZ * along;
+        const gy = heightFn ? heightFn(bx, bz) : c.mouthY;
+        const hScale = d === 0 ? 1.45 : lerp(1.55, 1.25, d / 3);
+        const rock = this.makeSculptedCaveBoulder(1.28 + rng() * 0.34, c.theme, terrainCol, rng, 1.15, hScale, 1.25);
+        // Anchor bottom solidly below terrain so walls never float on slopes
+        rock.position.set(bx, Math.min(gy, c.mouthY + 0.5) + hScale * 0.52 - 0.55, bz);
+        rock.rotation.y = yaw + (rng() - 0.5) * 0.45;
+        cg.add(rock);
+      }
+    }
+
+    // 2. Sculpted arched slate brow / lintel roof slabs spanning cleanly across the doorway and recessed into hill
+    const crownCount = 9;
+    for (let i = 0; i < crownCount; i++) {
+      const frac = i / (crownCount - 1);
+      const ang = lerp(0.14, Math.PI - 0.14, frac);
+      const lat = Math.cos(ang) * (c.mouthRadius + 0.38);
+      const archUp = Math.sin(ang) * (c.mouthRadius * 1.24);
+      const fwd = lerp(0.4, 2.2, Math.sin(ang)) + (rng() - 0.5) * 0.35;
+      const bx = c.mouthX + rx * lat + c.inDirX * fwd;
+      const bz = c.mouthZ + rz * lat + c.inDirZ * fwd;
+      const size = (i === 4 ? 1.55 : 1.18) + rng() * 0.25;
+      const rock = this.makeSculptedCaveBoulder(size, c.theme, terrainCol, rng, 1.38, 0.78, 1.65);
+      rock.position.set(bx, c.mouthY + archUp + 0.35, bz);
+      rock.rotation.set((rng() - 0.5) * 0.18, yaw + (rng() - 0.5) * 0.25, Math.cos(ang) * -0.45);
       cg.add(rock);
+    }
+
+    // 3. Upper hillside collar slabs behind the lintel sealing the top edge of the terrain cut
+    for (let k = -2; k <= 2; k++) {
+      const lat = k * (c.mouthRadius * 0.46);
+      const along = 3.85 + Math.abs(k) * 0.25;
+      const bx = c.mouthX + rx * lat + c.inDirX * along;
+      const bz = c.mouthZ + rz * lat + c.inDirZ * along;
+      const gy = heightFn ? heightFn(bx, bz) : c.mouthY + 3.0;
+      const rock = this.makeSculptedCaveBoulder(1.45 + rng() * 0.32, c.theme, terrainCol, rng, 1.35, 0.92, 1.45);
+      rock.position.set(bx, Math.max(c.mouthY + 3.0, gy) - 0.35, bz);
+      rock.rotation.y = yaw + (rng() - 0.5) * 0.5;
+      cg.add(rock);
+    }
+
+    // 4. Grounded stone threshold & stepping apron leading cleanly into the cave mouth (eliminates floating door lip!)
+    for (let k = 0; k < 5; k++) {
+      const lat = (k - 2) * 0.95 + (rng() - 0.5) * 0.25;
+      const along = -0.75 + Math.abs(k - 2) * 0.2 + rng() * 0.35;
+      const sx = c.mouthX + rx * lat + c.inDirX * along;
+      const sz = c.mouthZ + rz * lat + c.inDirZ * along;
+      const sy = heightFn ? heightFn(sx, sz) : c.mouthY;
+      const slab = this.makeSculptedCaveBoulder(0.68 + rng() * 0.22, c.theme, terrainCol, rng, 1.3, 0.24, 1.15);
+      slab.position.set(sx, lerp(c.mouthY, sy, 0.65) - 0.08, sz);
+      slab.rotation.y = rng() * Math.PI;
+      cg.add(slab);
+    }
+
+    // 5. Biome-specific entrance accents (muted natural moss vines hanging under arch / frost crystals on crystal caves)
+    if (c.theme === 'lush') {
+      const vineMat = new THREE.MeshStandardMaterial({ color: 0x3f6e46, roughness: 0.88 });
+      for (let v = 0; v < 5; v++) {
+        const lat = lerp(-c.mouthRadius * 0.56, c.mouthRadius * 0.56, v / 4);
+        const h = 0.62 + rng() * 0.72;
+        const vineGeo = new THREE.ConeGeometry(0.11 + rng() * 0.05, h, 5);
+        vineGeo.rotateX(Math.PI);
+        const vine = new THREE.Mesh(vineGeo, vineMat);
+        const archH = Math.sin(lerp(0.32, Math.PI - 0.32, v / 4)) * (c.mouthRadius * 1.16);
+        const vx = c.mouthX + rx * lat + c.inDirX * 0.15;
+        const vz = c.mouthZ + rz * lat + c.inDirZ * 0.15;
+        vine.position.set(vx, c.mouthY + archH - h * 0.45, vz);
+        cg.add(vine);
+      }
+    } else if (c.theme === 'crystal') {
+      for (const side of [-1, 1]) {
+        const shardGeo = this.buildCrystalShardGeometry(0.22, 1.15 + rng() * 0.35, 'crystal');
+        const shard = new THREE.Mesh(shardGeo, this.crystalMat);
+        const sx = c.mouthX + rx * side * (c.mouthRadius * 0.88) + c.inDirX * 0.12;
+        const sz = c.mouthZ + rz * side * (c.mouthRadius * 0.88) + c.inDirZ * 0.12;
+        const sy = heightFn ? heightFn(sx, sz) : c.mouthY;
+        shard.position.set(sx, sy + 0.1, sz);
+        shard.rotation.set(0.18, rng() * Math.PI, side * -0.28);
+        cg.add(shard);
+      }
     }
   }
 
   private populateCaveInterior(cg: THREE.Group, c: CaveSpec, terrainCol: THREE.Color, rng: () => number): void {
-    // 1. Soft-feathered circular underground pool flush above hall floor + rim stones (zero rectangular clip edge)
-    const poolR = c.hallRadius * 0.56;
-    const poolGeo = new THREE.PlaneGeometry(poolR * 2.35, poolR * 2.35, 1, 1);
+    // 1. Soft-feathered circular mineral pool strictly inside hall floor (zero straight cut edge!)
+    const poolR = c.hallRadius * 0.42;
+    const poolGeo = new THREE.PlaneGeometry(poolR * 2.1, poolR * 2.1, 1, 1);
     poolGeo.rotateX(-Math.PI / 2);
     const pool = new THREE.Mesh(poolGeo, this.poolMat);
-    pool.position.set(c.hallX + 0.35, c.hallY + 0.08, c.hallZ - 0.25);
+    pool.position.set(c.hallX + 0.15, c.hallY + 0.015, c.hallZ - 0.15);
     pool.renderOrder = 2;
     cg.add(pool);
 
-    for (let s = 0; s < 5; s++) {
-      const ang = (s / 5) * Math.PI * 2 + rng() * 0.5;
-      const pebble = this.makeSculptedCaveBoulder(0.32 + rng() * 0.22, c.theme, terrainCol, rng);
-      pebble.scale.y = 0.45;
+    for (let s = 0; s < 7; s++) {
+      const ang = (s / 7) * Math.PI * 2 + rng() * 0.4;
+      const pebble = this.makeSculptedCaveBoulder(0.30 + rng() * 0.24, c.theme, terrainCol, rng, 1.2, 0.42, 1.1);
       pebble.position.set(
-        c.hallX + 0.35 + Math.cos(ang) * poolR * 0.86,
-        c.hallY + 0.02,
-        c.hallZ - 0.25 + Math.sin(ang) * poolR * 0.86,
+        c.hallX + 0.15 + Math.cos(ang) * poolR * (0.78 + rng() * 0.16),
+        c.hallY - 0.04,
+        c.hallZ - 0.15 + Math.sin(ang) * poolR * (0.78 + rng() * 0.16),
       );
       cg.add(pebble);
     }
 
-    // 2. Smooth wall-hugging bioluminescent moss cushions (flush against lower tunnel walls, never floating!)
+    // 2. Subtle moss cushions tucked directly into tunnel wall rock (never floating inward!)
     for (let i = 2; i < c.spine.length; i++) {
       const n = c.spine[i];
-      const patches = i === c.spine.length - 1 ? 6 : 2;
+      const patches = i === c.spine.length - 1 ? 5 : 2;
       for (let p = 0; p < patches; p++) {
         const ang = (p / patches) * Math.PI * 2 + rng() * 0.7;
-        const r = n.radius * 0.92;
-        const mossGeo = new THREE.IcosahedronGeometry(0.34 + rng() * 0.26, 1);
-        mossGeo.scale(1.15, 0.36, 0.85);
+        const r = n.radius * 1.04;
+        const mossGeo = new THREE.IcosahedronGeometry(0.28 + rng() * 0.18, 1);
+        mossGeo.scale(1.0, 0.22, 0.78);
         const moss = new THREE.Mesh(mossGeo, this.mossMat);
-        moss.position.set(n.x + Math.cos(ang) * r, n.y + 0.32 + rng() * 0.75, n.z + Math.sin(ang) * r);
+        moss.position.set(n.x + Math.cos(ang) * r, n.y + 0.30 + rng() * 0.52, n.z + Math.sin(ang) * r);
         moss.lookAt(n.x, moss.position.y, n.z);
         cg.add(moss);
       }
@@ -826,17 +918,17 @@ export class CaveWorld {
       }
     }
 
-    // 4. Sculpted pointed hexagonal crystal geode clusters emerging from grounded rock bases
+    // 4. Sculpted pointed hexagonal crystal geode clusters seated solidly on DRY cave rock OUTSIDE the mineral pool
     const crystalClusters = c.theme === 'crystal' ? 6 : 3;
     for (let k = 0; k < crystalClusters; k++) {
-      const ang = (k / crystalClusters) * Math.PI * 2 + rng() * 0.5;
-      const dist = c.hallRadius * (0.64 + rng() * 0.18);
+      const ang = (k / crystalClusters) * Math.PI * 2 + rng() * 0.45;
+      const dist = c.hallRadius * (0.70 + rng() * 0.12);
       const cluster = new THREE.Group();
-      cluster.position.set(c.hallX + Math.cos(ang) * dist, c.hallY - 0.04, c.hallZ + Math.sin(ang) * dist);
+      cluster.position.set(c.hallX + Math.cos(ang) * dist, c.hallY - 0.02, c.hallZ + Math.sin(ang) * dist);
 
-      // Rocky geode base anchoring all crystal shards cleanly to the cave floor
-      const base = this.makeSculptedCaveBoulder(0.46, c.theme, terrainCol, rng);
-      base.scale.set(1.2, 0.55, 1.2);
+      // Substantial rocky geode mound anchoring every crystal shard solidly onto the cave floor
+      const base = this.makeSculptedCaveBoulder(0.68, c.theme, terrainCol, rng, 1.25, 0.58, 1.25);
+      base.position.y = 0.04;
       cluster.add(base);
 
       for (let s = 0; s < 5; s++) {
@@ -844,8 +936,9 @@ export class CaveWorld {
         const rad = 0.12 + rng() * 0.08;
         const shardGeo = this.buildCrystalShardGeometry(rad, sh, c.theme);
         const shard = new THREE.Mesh(shardGeo, this.crystalMat);
-        shard.position.set((rng() - 0.5) * 0.34, 0.08, (rng() - 0.5) * 0.34);
-        shard.rotation.set((rng() - 0.5) * 0.52, rng() * Math.PI, (rng() - 0.5) * 0.52);
+        // Embed shard base firmly INSIDE the rock mound so zero gap ever appears from any angle
+        shard.position.set((rng() - 0.5) * 0.34, -0.05, (rng() - 0.5) * 0.34);
+        shard.rotation.set((rng() - 0.5) * 0.46, rng() * Math.PI, (rng() - 0.5) * 0.46);
         cluster.add(shard);
       }
       cg.add(cluster);
@@ -904,27 +997,30 @@ export class CaveWorld {
     theme: CaveTheme,
     terrainCol: THREE.Color,
     rng: () => number,
+    sx = 1.0,
+    sy = 0.78,
+    sz = 1.0,
   ): THREE.Mesh {
     const geo = new THREE.IcosahedronGeometry(radius, 1);
     const pos = geo.attributes.position as THREE.BufferAttribute;
-    const flatY = 0.72 + rng() * 0.18;
     const seedOff = rng() * 31.4;
     const cols = new Float32Array(pos.count * 3);
 
+    // Rich cohesive granite/slate rock palette matching Mist Isles' smooth painterly boulders
     const stoneBase = new THREE.Color(
-      theme === 'crystal' ? 0x74859c : theme === 'dripstone' ? 0x9c8870 : 0x7a8a80,
-    ).lerp(terrainCol, 0.48);
-    const darkBot = stoneBase.clone().multiplyScalar(0.64);
-    const brightTop = stoneBase.clone().lerp(terrainCol, 0.35).multiplyScalar(1.12);
+      theme === 'crystal' ? 0x74859d : theme === 'dripstone' ? 0xa38b72 : 0x7b8682,
+    ).lerp(terrainCol, 0.14);
+    const darkBot = stoneBase.clone().multiplyScalar(0.68);
+    const mossCap = theme === 'lush' ? stoneBase.clone().lerp(new THREE.Color(0x668e5c), 0.36) : stoneBase.clone().multiplyScalar(1.16);
     const c = new THREE.Color();
 
     for (let i = 0; i < pos.count; i++) {
       const vx = pos.getX(i), vy = pos.getY(i), vz = pos.getZ(i);
-      const s = 0.90 + Math.sin(vx * 3.6 + vy * 2.8 + seedOff) * 0.10 + Math.cos(vz * 4.1 + seedOff) * 0.08;
-      const ny = vy * s * flatY;
-      pos.setXYZ(i, vx * s, ny, vz * s);
-      const hFrac = clamp((ny / (radius * flatY)) * 0.5 + 0.5, 0, 1);
-      c.copy(darkBot).lerp(brightTop, smoothstep(0.15, 0.88, hFrac));
+      const s = 0.90 + Math.sin(vx * 3.4 + vy * 2.6 + seedOff) * 0.10 + Math.cos(vz * 3.8 + seedOff) * 0.08;
+      const ny = vy * s * sy;
+      pos.setXYZ(i, vx * s * sx, ny, vz * s * sz);
+      const hFrac = clamp((ny / Math.max(0.2, radius * sy)) * 0.5 + 0.5, 0, 1);
+      c.copy(darkBot).lerp(stoneBase, smoothstep(0.08, 0.55, hFrac)).lerp(mossCap, smoothstep(0.68, 0.96, hFrac));
       cols[i * 3] = c.r;
       cols[i * 3 + 1] = c.g;
       cols[i * 3 + 2] = c.b;
@@ -932,23 +1028,25 @@ export class CaveWorld {
     geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
     geo.computeVertexNormals();
     const m = new THREE.Mesh(geo, this.boulderMat);
-    m.rotation.set((rng() - 0.5) * 0.28, rng() * Math.PI * 2, (rng() - 0.5) * 0.28);
+    m.rotation.set((rng() - 0.5) * 0.22, rng() * Math.PI * 2, (rng() - 0.5) * 0.22);
     m.castShadow = true;
     m.receiveShadow = true;
     return m;
   }
 
   update(elapsed: number, px: number, pz: number, dayNightFactor: number): void {
-    this.mossMat.emissiveIntensity = 0.72 + Math.sin(elapsed * 1.35) * 0.24;
+    this.mossMat.emissiveIntensity = 0.38 + Math.sin(elapsed * 1.35) * 0.14;
     this.crystalMat.emissiveIntensity = 0.44 + Math.sin(elapsed * 1.1 + 1.2) * 0.16;
     this.poolMat.uniforms.uTime.value = elapsed;
     this.beamMat.uniforms.uTime.value = elapsed;
-    this.beamMat.uniforms.uOpacity.value = lerp(0.24, 0.09, dayNightFactor);
+    this.beamMat.uniforms.uOpacity.value = lerp(0.20, 0.08, dayNightFactor);
     this.beamMat.uniforms.uColor.value.setHex(dayNightFactor > 0.55 ? 0xb4dcff : 0xfff5dc);
 
-    for (const cl of this.caveLights) {
+    for (let i = 0; i < this.caveLights.length; i++) {
+      const cl = this.caveLights[i];
+      const base = i % 2 === 0 ? 14.5 : 6.2;
       const d = Math.hypot(px - cl.x, pz - cl.z);
-      cl.light.intensity = d < 32 ? lerp(1.9, 0.0, smoothstep(14, 32, d)) : 0;
+      cl.light.intensity = d < 36 ? lerp(base, 0.0, smoothstep(18, 36, d)) : 0;
     }
   }
 

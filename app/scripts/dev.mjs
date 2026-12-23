@@ -1,6 +1,6 @@
 /**
  * Single-port dev launcher: starts server/index.mjs with Vite middleware attached,
- * serving the frontend (with HMR), /api, and /generated on one port (default 3000,
+ * serving the frontend (with HMR), /api, and /generated on one port (default 5173,
  * falling back to a random free port if occupied).
  */
 import { spawn } from 'node:child_process';

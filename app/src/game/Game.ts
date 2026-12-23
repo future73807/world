@@ -349,11 +349,11 @@ export class Game {
       frameWaterfall: (idx = 0) => {
         const wf = this.hydrologyField.waterfalls[idx] ?? this.hydrologyField.waterfalls[0];
         if (!wf || !this.player || !this.cam) return null;
-        // Stand slightly off to the side of the downstream bank so player & full cascade frame cleanly
+        // Stand cleanly on the open rock-free apron just past the plunge pool
         const rx = -wf.dirZ;
         const rz = wf.dirX;
-        const px = wf.botX + wf.dirX * (wf.poolRadius + 3.6) + rx * 2.2;
-        const pz = wf.botZ + wf.dirZ * (wf.poolRadius + 3.6) + rz * 2.2;
+        const px = wf.botX + wf.dirX * (wf.poolRadius + 2.6) + rx * 0.4;
+        const pz = wf.botZ + wf.dirZ * (wf.poolRadius + 2.6) + rz * 0.4;
         const py = Math.max(0.25, this.field.height(px, pz));
         this.player.pos.set(px, py, pz);
         this.player.inWater = false;
@@ -361,7 +361,7 @@ export class Game {
         this.player.verticalVel = 0;
         this.player.group.position.copy(this.player.pos);
         const lookYaw = Math.atan2(px - wf.topX, pz - wf.topZ);
-        this.cam.frame(lookYaw, 0.24, 8.2);
+        this.cam.frame(lookYaw, 0.36, 6.2);
         this.cam.snap(this.player.pos);
         this.propRenderer.update(px, pz, true);
         return wf;
@@ -652,6 +652,7 @@ export class Game {
       (x, z) => this.field.height(x, z),
       (x, z) => this.field.slope(x, z),
       this.world.seed,
+      this.hydrologyField,
     );
     this.field.setCaves(this.caveField);
     // Restore any prompt-authored river_fall & cave stamps saved on tiles
@@ -751,13 +752,16 @@ export class Game {
     this.minimapSpan = this.computeWorldMapSpan();
     this.minimap = null;
     this.mapBake = mapPainter(this.field, this.mapBakeSize(), this.minimapSpan, 0, 0, true);
+    let bakeStep = 0;
     say(0.95, '正在绘制海图与流动云雾…');
     while (this.mapBake && !this.disposed) {
-      if (this.mapBake.step(128)) {
+      if (this.mapBake.step(64)) {
         this.minimap = this.mapBake.finish();
         this.mapBake = null;
         break;
       }
+      bakeStep++;
+      say(Math.min(0.99, 0.95 + bakeStep * 0.0045), '正在绘制海图与流动云雾…');
       await beat();
     }
     if (this.disposed) return;

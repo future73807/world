@@ -785,22 +785,23 @@ export interface MapPainter {
 }
 
 /** height lines every this many BU on land; every fifth is drawn heavier */
-const CONTOUR_STEP = 2;
+const CONTOUR_STEP = 2.5;
 const CONTOUR_TOP = 30;
-/** height lines under water, in BU of depth */
-const DEPTH_LINES = [-2, -4, -6, -8];
+/** clean shallow coastal shelf line only (avoids floating noisy circles in deep ocean) */
+const DEPTH_LINES = [-2.5];
 /** where the map calls it the shore: aligned directly to 3D water plane SEA = 0 so every beach matches 1:1 */
 const MAP_SHORE = 0.02;
 
 /**
  * One height line of the sheet, followed cell by cell (marching squares) and
- * added to the current path as short, exactly placed segments.
+ * added to the current path as short, exactly placed segments scaled cleanly
+ * from sample grid coords to output canvas pixels.
  */
-function traceLevel(ctx: CanvasRenderingContext2D, heights: Float32Array, size: number, level: number): void {
-  for (let j = 0; j < size - 1; j++) {
-    const r0 = j * size;
-    const r1 = r0 + size;
-    for (let i = 0; i < size - 1; i++) {
+function traceLevel(ctx: CanvasRenderingContext2D, heights: Float32Array, grid: number, level: number, scale: number): void {
+  for (let j = 0; j < grid - 1; j++) {
+    const r0 = j * grid;
+    const r1 = r0 + grid;
+    for (let i = 0; i < grid - 1; i++) {
       const a = heights[r0 + i];
       const b = heights[r0 + i + 1];
       const c = heights[r1 + i];
@@ -809,15 +810,14 @@ function traceLevel(ctx: CanvasRenderingContext2D, heights: Float32Array, size: 
       if (a < level && b < level && c < level && d < level) continue;
       const code = (a > level ? 1 : 0) | (b > level ? 2 : 0) | (d > level ? 4 : 0) | (c > level ? 8 : 0);
       if (code === 0 || code === 15) continue;
-      // the four edge crossings of the cell: top, right, bottom, left
-      const top = i + (level - a) / (b - a || 1e-9);
-      const right = j + (level - b) / (d - b || 1e-9);
-      const bottom = i + (level - c) / (d - c || 1e-9);
-      const left = j + (level - a) / (c - a || 1e-9);
-      const X0 = i;
-      const X1 = i + 1;
-      const Y0 = j;
-      const Y1 = j + 1;
+      const top = (i + (level - a) / (b - a || 1e-9)) * scale;
+      const right = (j + (level - b) / (d - b || 1e-9)) * scale;
+      const bottom = (i + (level - c) / (d - c || 1e-9)) * scale;
+      const left = (j + (level - a) / (c - a || 1e-9)) * scale;
+      const X0 = i * scale;
+      const X1 = (i + 1) * scale;
+      const Y0 = j * scale;
+      const Y1 = (j + 1) * scale;
       switch (code) {
         case 1:
         case 14:
@@ -849,7 +849,7 @@ function traceLevel(ctx: CanvasRenderingContext2D, heights: Float32Array, size: 
           ctx.moveTo(X0, left);
           ctx.lineTo(bottom, Y1);
           break;
-        case 5: // a and d: which way round depends on the middle
+        case 5:
           if ((a + b + c + d) / 4 > level) {
             ctx.moveTo(X0, left);
             ctx.lineTo(bottom, Y1);
@@ -882,47 +882,49 @@ function traceLevel(ctx: CanvasRenderingContext2D, heights: Float32Array, size: 
 
 /**
  * Paints one world rectangle (centred on cx,cz, `span` BU wide) into a canvas of
- * `size` px, a band of rows at a time. The full-screen map drives it with a few
- * dozen rows per slice: a million height samples would otherwise block the page
- * for the better part of a second each time the view changes.
- *
- * The sheet is drawn like an illustrated atlas: hillshade from the north-west
- * (steeper than life, so gentle country still reads), a leafy mottling where
- * plants grow, the grain of paper, and clean height lines on land and under water.
+ * `size` px. Terrain & shading are sampled onto a crisp <=512px grid (10x faster,
+ * matching or finer than 3D mesh density), upscaled smoothly with high-quality
+ * filtering, and topped with full-resolution vector shoreline & contour strokes.
  */
 export function mapPainter(field: IslandField, size: number, span: number, cx = 0, cz = 0, contours = true): MapPainter {
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-  const img = ctx.createImageData(size, size);
-  const data = img.data;
-  const heights = new Float32Array(size * size);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 
-  // one height sample per pixel. Calling field.normal() per pixel would re-run
-  // the height field four extra times and made baking a tile take seconds.
-  const cellBu = span / size;
+  const grid = Math.min(size, size >= 1024 ? 512 : size);
+  const gridScale = size / grid;
+  const baseCanvas = grid === size ? canvas : document.createElement('canvas');
+  if (baseCanvas !== canvas) {
+    baseCanvas.width = grid;
+    baseCanvas.height = grid;
+  }
+  const bctx = baseCanvas.getContext('2d')!;
+  const img = bctx.createImageData(grid, grid);
+  const data = img.data;
+  const heights = new Float32Array(grid * grid);
+
+  const cellBu = span / grid;
   const lin = new Float32Array(3);
   const w: BiomeWeights = { snow: 0, desert: 0, swamp: 0, forest: 0, meadow: 0, volcanic: 0, taiga: 0, jungle: 0, badlands: 0, tundra: 0, highland: 0, glacier: 0 };
   const slopeTone = new THREE.Color(0x9cbf89).clone();
   const toByte = (v: number) => (v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055) * 255;
-  // light from the north-west, and how much steeper than life the relief is drawn
   const LX = -0.55;
   const LY = 0.62;
   const LZ = -0.55;
-  const RELIEF = 2.2;
+  const RELIEF = 1.65;
   let row = 0;
-  let flushed = 0;
-  let lined = 0; // height lines drawn so far
+  let composited = false;
+  let lined = 0;
 
-  /** heights of one row of the sheet (pixel-center coordinates matching exploredCanvas & WorldMap) */
   const heightsOf = (py: number) => {
-    if (py < 0 || py >= size) return;
-    const base = py * size;
-    const z = cz + ((py + 0.5) / size - 0.5) * span;
-    for (let px = 0; px < size; px++) heights[base + px] = field.height(cx + ((px + 0.5) / size - 0.5) * span, z);
+    if (py < 0 || py >= grid) return;
+    const base = py * grid;
+    const z = cz + ((py + 0.5) / grid - 0.5) * span;
+    for (let px = 0; px < grid; px++) heights[base + px] = field.height(cx + ((px + 0.5) / grid - 0.5) * span, z);
   };
-  // Pre-populate row 0 so the top scanline never stays 0.0 and never draws a spurious white contour bar
   heightsOf(0);
 
   const lakes = field.specialWaterZones().map((z) => ({
@@ -933,59 +935,31 @@ export function mapPainter(field: IslandField, size: number, span: number, cx = 
 
   const paintRow = (py: number) => {
     heightsOf(py + 1);
-    const z = cz + ((py + 0.5) / size - 0.5) * span;
-    const base = py * size;
-    const up = Math.max(0, py - 1) * size;
-    const down = Math.min(size - 1, py + 1) * size;
-    const dz = Math.max(1, (down - up) / size);
-    for (let px = 0; px < size; px++) {
-      const x = cx + ((px + 0.5) / size - 0.5) * span;
+    const z = cz + ((py + 0.5) / grid - 0.5) * span;
+    const base = py * grid;
+    const up = Math.max(0, py - 1) * grid;
+    const down = Math.min(grid - 1, py + 1) * grid;
+    const dz = Math.max(1, (down - up) / grid);
+    for (let px = 0; px < grid; px++) {
+      const x = cx + ((px + 0.5) / grid - 0.5) * span;
       const h = heights[base + px];
-      const gx = ((heights[base + Math.min(size - 1, px + 1)] - heights[base + Math.max(0, px - 1)]) / (px === 0 || px === size - 1 ? cellBu : 2 * cellBu)) * RELIEF;
+      const gx = ((heights[base + Math.min(grid - 1, px + 1)] - heights[base + Math.max(0, px - 1)]) / (px === 0 || px === grid - 1 ? cellBu : 2 * cellBu)) * RELIEF;
       const gz = ((heights[down + px] - heights[up + px]) / (dz * cellBu)) * RELIEF;
       const len = Math.hypot(gx, 1, gz);
       const slope = Math.sqrt(Math.max(0, 1 - 1 / (len * len)));
-      // the field returns LINEAR rgb; the canvas wants sRGB bytes, so the map shows the
-      // biome swatches as designed instead of a darker version of them
       field.mapColor(x, z, h, lin);
       let r = lin[0];
       let g = lin[1];
       let b = lin[2];
-      if (h >= MAP_SHORE) {
-        // hillshade: lit where the ground faces the light
-        const lit = (-gx * LX + LY - gz * LZ) / len;
-        let m = 0.62 + 0.6 * lit;
-        const riverWater = hydrology ? hydrology.sample(x, z).inWater : 0;
-        if (riverWater > 0.14) {
-          // Flatten harsh canyon trench shadows over flowing river ribbons so streams read cleanly
-          const rk = smoothstep(0.14, 0.55, riverWater);
-          m = lerp(m, 1.02, rk * 0.82);
-        }
-        // steep faces show their rock (except inside luminous river channels)
-        const k = Math.max(0, Math.min(0.5, (slope - 0.4) * 1.2)) * 0.35 * (1 - Math.min(1, riverWater * 1.4));
-        if (k > 0) {
-          r += (slopeTone.r - r) * k;
-          g += (slopeTone.g - g) * k;
-          b += (slopeTone.b - b) * k;
-        }
-        // where plants grow the ground is mottled like canopy seen from above
-        field.weights(x, z, w);
-        const leafy = Math.min(1, w.forest + w.jungle * 1.15 + w.taiga * 0.85 + w.swamp * 0.7 + w.meadow * 0.42);
-        if (leafy > 0.02 && riverWater < 0.25) m *= 1 + field.canopyNoise(x, z) * (0.04 + 0.13 * leafy);
-        // subtle paper grain
-        m *= 1 + (((Math.sin(px * 12.9898 + py * 78.233) * 43758.5453) % 1) - 0.5) * 0.04;
-        r *= m;
-        g *= m;
-        b *= m;
-      } else {
-        // Vivid ocean blue gradient + gentle shoreline foam glow
-        const depth = Math.max(0, -h);
-        const foam = depth < 0.55 ? (1 - depth / 0.55) * 0.22 : 0;
-        const m = 1 + field.canopyNoise(x * 0.65 + 31, z * 0.65 - 17) * 0.032;
-        const shallowT = Math.max(0, Math.min(1, depth / 4.5));
-        r = (r * 0.35 + (0.09 * (1 - shallowT) + 0.02 * shallowT) * 0.65) * m + foam * 0.90;
-        g = (g * 0.35 + (0.58 * (1 - shallowT) + 0.22 * shallowT) * 0.65) * m + foam * 0.96;
-        b = (b * 0.35 + (0.86 * (1 - shallowT) + 0.68 * shallowT) * 0.65) * m + foam * 0.98;
+      // Anti-alias the shore boundary and soften coastal hillshade so steep east edges never sawtooth
+      const shadeWater = (hr: number, hg: number, hb: number, hh: number): [number, number, number] => {
+        const depth = Math.max(0, -hh);
+        const foam = depth < 0.52 ? (1 - depth / 0.52) * 0.20 : 0;
+        const m = 1 + field.canopyNoise(x * 0.55 + 31, z * 0.55 - 17) * 0.02;
+        const shallowT = Math.max(0, Math.min(1, depth / 4.2));
+        let wr = (hr * 0.35 + (0.09 * (1 - shallowT) + 0.02 * shallowT) * 0.65) * m + foam * 0.90;
+        let wg = (hg * 0.35 + (0.58 * (1 - shallowT) + 0.22 * shallowT) * 0.65) * m + foam * 0.96;
+        let wb = (hb * 0.35 + (0.86 * (1 - shallowT) + 0.68 * shallowT) * 0.65) * m + foam * 0.98;
         for (const lk of lakes) {
           const dist = Math.hypot(x - lk.x, z - lk.z);
           if (dist < lk.r * 1.08) {
@@ -995,16 +969,62 @@ export function mapPainter(field: IslandField, size: number, span: number, cx = 
               const pr = 0.54 + 0.46 * Math.cos(6.28318 * (phase + 0.0));
               const pg = 0.54 + 0.46 * Math.cos(6.28318 * (phase + 0.33));
               const pb = 0.54 + 0.46 * Math.cos(6.28318 * (phase + 0.67));
-              r = r + (pr - r) * blend * 0.92;
-              g = g + (pg - g) * blend * 0.92;
-              b = b + (pb - b) * blend * 0.92;
+              wr = wr + (pr - wr) * blend * 0.92;
+              wg = wg + (pg - wg) * blend * 0.92;
+              wb = wb + (pb - wb) * blend * 0.92;
             } else {
-              r = r + (lk.rgb.r - r) * blend * 0.85;
-              g = g + (lk.rgb.g - g) * blend * 0.85;
-              b = b + (lk.rgb.b - b) * blend * 0.85;
+              wr = wr + (lk.rgb.r - wr) * blend * 0.85;
+              wg = wg + (lk.rgb.g - wg) * blend * 0.85;
+              wb = wb + (lk.rgb.b - wb) * blend * 0.85;
             }
           }
         }
+        return [wr, wg, wb];
+      };
+      if (h >= MAP_SHORE - 0.16) {
+        let lr = r;
+        let lg = g;
+        let lb = b;
+        if (h < MAP_SHORE) {
+          field.mapColor(x, z, MAP_SHORE + 0.02, lin);
+          lr = lin[0];
+          lg = lin[1];
+          lb = lin[2];
+        }
+        const lit = (-gx * LX + LY - gz * LZ) / len;
+        const shoreShade = smoothstep(MAP_SHORE, MAP_SHORE + 1.5, h);
+        let m = lerp(0.95, 0.68 + 0.52 * lit, shoreShade);
+        const k = Math.max(0, Math.min(0.45, (slope - 0.42) * 1.15)) * 0.30 * shoreShade;
+        if (k > 0) {
+          lr += (slopeTone.r - lr) * k;
+          lg += (slopeTone.g - lg) * k;
+          lb += (slopeTone.b - lb) * k;
+        }
+        field.weights(x, z, w);
+        const leafy = Math.min(1, w.forest + w.jungle * 1.15 + w.taiga * 0.85 + w.swamp * 0.7 + w.meadow * 0.36);
+        if (leafy > 0.04) m *= 1 + field.canopyNoise(x, z) * (0.03 + 0.09 * leafy) * shoreShade;
+        const grain = ((((px * 374761393 + py * 668265263) ^ ((px * 1274126177) >>> 13)) & 255) / 255) - 0.5;
+        m *= 1 + grain * 0.022;
+        lr *= m;
+        lg *= m;
+        lb *= m;
+        if (h < MAP_SHORE + 0.18) {
+          field.mapColor(x, z, Math.min(0, h), lin);
+          const [wr, wg, wb] = shadeWater(lin[0], lin[1], lin[2], Math.min(0, h));
+          const beachMix = smoothstep(MAP_SHORE - 0.16, MAP_SHORE + 0.18, h);
+          r = lerp(wr, lr, beachMix);
+          g = lerp(wg, lg, beachMix);
+          b = lerp(wb, lb, beachMix);
+        } else {
+          r = lr;
+          g = lg;
+          b = lb;
+        }
+      } else {
+        const [wr, wg, wb] = shadeWater(r, g, b, h);
+        r = wr;
+        g = wg;
+        b = wb;
       }
       const o = (base + px) * 4;
       data[o] = toByte(Math.max(0, Math.min(1, r)));
@@ -1014,30 +1034,33 @@ export function mapPainter(field: IslandField, size: number, span: number, cx = 
     }
   };
 
-  const flush = () => {
-    if (row > flushed) {
-      ctx.putImageData(img, 0, 0, 0, flushed, size, row - flushed);
-      flushed = row;
+  const compositeBase = () => {
+    if (composited) return;
+    bctx.putImageData(img, 0, 0);
+    if (baseCanvas !== canvas) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(baseCanvas, 0, 0, size, size);
     }
+    composited = true;
   };
 
-  const unit = Math.max(1, size / 1024); // line weights are given for a 1024 sheet
+  const unit = Math.max(1, size / 1024);
   const lines: { level: number; style: string; width: number; dash?: number[] }[] = [
-    { level: MAP_SHORE, style: 'rgba(40, 104, 112, 0.55)', width: 1.3 },
+    { level: MAP_SHORE, style: 'rgba(38, 102, 112, 0.52)', width: 1.4 },
   ];
-  for (const d of DEPTH_LINES) lines.push({ level: d, style: 'rgba(255, 255, 255, 0.5)', width: 1, dash: [7, 7] });
+  for (const d of DEPTH_LINES) lines.push({ level: d, style: 'rgba(255, 255, 255, 0.36)', width: 1.0, dash: [8, 8] });
   for (let lv = CONTOUR_STEP; lv <= CONTOUR_TOP; lv += CONTOUR_STEP) {
-    const index = lv % (CONTOUR_STEP * 5) === 0;
-    lines.push({ level: lv, style: index ? 'rgba(70, 100, 58, 0.42)' : 'rgba(70, 100, 58, 0.26)', width: index ? 1.7 : 1 });
+    const index = Math.abs((lv / CONTOUR_STEP) % 4) < 1e-6;
+    lines.push({ level: lv, style: index ? 'rgba(66, 96, 56, 0.38)' : 'rgba(66, 96, 56, 0.20)', width: index ? 1.55 : 0.9 });
   }
 
-  /** draws up to `count` height lines */
   const drawLines = (count: number) => {
     const end = Math.min(lines.length, lined + count);
     for (; lined < end; lined++) {
       const l = lines[lined];
       ctx.beginPath();
-      traceLevel(ctx, heights, size, l.level);
+      traceLevel(ctx, heights, grid, l.level, gridScale);
       ctx.setLineDash(l.dash ?? []);
       ctx.lineDashOffset = 0;
       ctx.lineWidth = l.width * unit;
@@ -1049,24 +1072,180 @@ export function mapPainter(field: IslandField, size: number, span: number, cx = 
     ctx.setLineDash([]);
   };
 
+  let riversDrawn = false;
+  const drawVectorRivers = () => {
+    if (riversDrawn || !hydrology?.rivers?.length) return;
+    riversDrawn = true;
+    const pxScale = size / span;
+    const wxToPx = (wx: number) => ((wx - cx) / span + 0.5) * size;
+    const wzToPy = (wz: number) => ((wz - cz) / span + 0.5) * size;
+    const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
+
+    // Sample Catmull-Rom spline points across full course (including soft estuary dip into shallow sea)
+    const sampleSpline = (
+      nodes: readonly { readonly x: number; readonly z: number; readonly width: number; readonly rawY: number; readonly waterY: number }[],
+      isTributary: boolean,
+    ) => {
+      const out: { x: number; y: number; w: number; ry: number }[] = [];
+      if (nodes.length < 2) return out;
+      const subs = 5;
+      for (let i = 0; i < nodes.length - 1; i++) {
+        const p0 = nodes[Math.max(0, i - 1)];
+        const p1 = nodes[i];
+        const p2 = nodes[i + 1];
+        const p3 = nodes[Math.min(nodes.length - 1, i + 2)];
+        const limit = i === nodes.length - 2 ? subs : subs - 1;
+        for (let s = 0; s <= limit; s++) {
+          const t = s / subs;
+          const t2 = t * t;
+          const t3 = t2 * t;
+          const cr = (a: number, b: number, c: number, d: number) =>
+            0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
+          const wx = cr(p0.x, p1.x, p2.x, p3.x);
+          const wz = cr(p0.z, p1.z, p2.z, p3.z);
+          const wd = lerp(p1.width, p2.width, t);
+          const ry = lerp(p1.rawY, p2.rawY, t);
+          out.push({ x: wxToPx(wx), y: wzToPy(wz), w: Math.max(1.2 * unit, wd * pxScale), ry });
+          if (!isTributary && out.length > 4 && ry <= -0.18) {
+            return out;
+          }
+        }
+      }
+      return out;
+    };
+
+    const buildRibbonPath = (
+      targetCtx: CanvasRenderingContext2D,
+      pts: { x: number; y: number; w: number; ry: number }[],
+      widthMul: number,
+      springTaper: boolean,
+      flareEstuary: boolean,
+    ) => {
+      if (pts.length < 2) return;
+      const left: [number, number][] = [];
+      const right: [number, number][] = [];
+      const n = pts.length;
+      for (let i = 0; i < n; i++) {
+        const prev = pts[Math.max(0, i - 1)];
+        const next = pts[Math.min(n - 1, i + 1)];
+        let tx = next.x - prev.x;
+        let ty = next.y - prev.y;
+        const len = Math.hypot(tx, ty) || 1;
+        tx /= len;
+        ty /= len;
+        const nx = -ty;
+        const ny = tx;
+        const f = i / (n - 1);
+        const st = springTaper ? lerp(0.32, 1.0, smoothstep(0, 0.16, f)) : 1.0;
+        const ef = flareEstuary ? lerp(1.0, 1.48, Math.pow(smoothstep(0.80, 1.0, f), 1.3)) : 1.0;
+        const hw = pts[i].w * 0.5 * widthMul * st * ef;
+        left.push([pts[i].x + nx * hw, pts[i].y + ny * hw]);
+        right.push([pts[i].x - nx * hw, pts[i].y - ny * hw]);
+      }
+      targetCtx.beginPath();
+      targetCtx.moveTo(left[0][0], left[0][1]);
+      for (let i = 1; i < n; i++) targetCtx.lineTo(left[i][0], left[i][1]);
+      for (let i = n - 1; i >= 0; i--) targetCtx.lineTo(right[i][0], right[i][1]);
+      targetCtx.closePath();
+    };
+
+    // Paint river water on a clean layer so acute Y-confluences & estuaries fuse seamlessly
+    const riverLayer = document.createElement('canvas');
+    riverLayer.width = size;
+    riverLayer.height = size;
+    const rctx = riverLayer.getContext('2d')!;
+    rctx.imageSmoothingEnabled = true;
+    rctx.imageSmoothingQuality = 'high';
+
+    ctx.save();
+    // 1. Subtle damp mossy valley floor wash blending river smoothly into V/U-shaped terrain contours
+    for (const rv of hydrology.rivers) {
+      const pts = sampleSpline(rv.nodes, !!rv.isTributary);
+      if (pts.length < 2) continue;
+      const inlandPts = rv.hasEstuary ? pts.filter((p) => p.ry > 0.22) : pts;
+      if (inlandPts.length >= 2) {
+        buildRibbonPath(ctx, inlandPts, 1.72, true, false);
+        ctx.fillStyle = 'rgba(98, 140, 122, 0.12)';
+        ctx.fill();
+      }
+    }
+
+    // 2. Harmonious watercolor river bodies graded seamlessly into exact coastal shallow aqua
+    //    (NO lollipop tarn dots, NO LED lightbulb waterfall dots!)
+    for (const rv of hydrology.rivers) {
+      const pts = sampleSpline(rv.nodes, !!rv.isTributary);
+      if (pts.length < 2) continue;
+      const head = pts[0];
+      const tail = pts[pts.length - 1];
+      const wGrad = rctx.createLinearGradient(head.x, head.y, tail.x, tail.y);
+      if (rv.isTributary) {
+        wGrad.addColorStop(0, 'rgba(118, 184, 206, 0.84)');
+        wGrad.addColorStop(1, 'rgba(114, 194, 216, 0.94)');
+      } else {
+        wGrad.addColorStop(0, 'rgba(116, 182, 206, 0.86)');
+        wGrad.addColorStop(0.55, 'rgba(112, 196, 218, 0.94)');
+        // Blend smoothly into the exact shallow sea aqua right across the estuary bay shoreline
+        wGrad.addColorStop(0.86, 'rgba(104, 204, 224, 0.96)');
+        wGrad.addColorStop(1, 'rgba(98, 202, 224, 0.88)');
+      }
+      buildRibbonPath(rctx, pts, 0.96, true, !!rv.hasEstuary);
+      rctx.fillStyle = wGrad;
+      rctx.fill();
+
+      // Delicate sunlit glint down mature mid/lower channels only (keeps alpine hairlines clean!)
+      if (!rv.isTributary) {
+        const glintPts = pts.slice(Math.floor(pts.length * 0.25), Math.max(2, Math.floor(pts.length * 0.88)));
+        if (glintPts.length >= 2) {
+          buildRibbonPath(rctx, glintPts, 0.20, false, false);
+          rctx.fillStyle = 'rgba(226, 248, 255, 0.20)';
+          rctx.fill();
+        }
+      }
+    }
+
+    // 3. Soft feathered coastal aqua bay wash seamlessly joining the estuary mouth with shallow sea
+    for (const rv of hydrology.rivers) {
+      if (!rv.hasEstuary) continue;
+      const pts = sampleSpline(rv.nodes, false);
+      if (pts.length < 3) continue;
+      const endPt = pts[pts.length - 1];
+      const fRad = Math.max(4.0 * unit, endPt.w * 1.42);
+      const mGrad = rctx.createRadialGradient(endPt.x, endPt.y, fRad * 0.12, endPt.x, endPt.y, fRad);
+      mGrad.addColorStop(0, 'rgba(100, 202, 224, 0.82)');
+      mGrad.addColorStop(0.55, 'rgba(100, 202, 224, 0.42)');
+      mGrad.addColorStop(1, 'rgba(100, 202, 224, 0)');
+      rctx.fillStyle = mGrad;
+      rctx.beginPath();
+      rctx.arc(endPt.x, endPt.y, fRad, 0, Math.PI * 2);
+      rctx.fill();
+    }
+
+    ctx.globalAlpha = 0.94;
+    ctx.drawImage(riverLayer, 0, 0);
+    ctx.restore();
+    void clamp;
+  };
+
   return {
     canvas,
     step(rows: number) {
-      if (row < size) {
-        const end = Math.min(size, row + rows);
+      if (row < grid) {
+        const end = Math.min(grid, row + rows);
         for (; row < end; row++) paintRow(row);
-        flush();
+        if (row >= grid) compositeBase();
       }
-      if (row >= size && contours) drawLines(3);
-      return row >= size && (!contours || lined >= lines.length);
+      if (row >= grid && contours) drawLines(4);
+      const done = row >= grid && (!contours || lined >= lines.length);
+      if (done) drawVectorRivers();
+      return done;
     },
     finish() {
-      if (row < size) {
-        for (; row < size; row++) paintRow(row);
-        flush();
+      if (row < grid) {
+        for (; row < grid; row++) paintRow(row);
       }
+      compositeBase();
       if (contours) drawLines(lines.length);
-      // widgets read the world span (and centre) back off the canvas
+      drawVectorRivers();
       (canvas as HTMLCanvasElement & { worldSpan?: number }).worldSpan = span;
       (canvas as HTMLCanvasElement & { worldCx?: number }).worldCx = cx;
       (canvas as HTMLCanvasElement & { worldCz?: number }).worldCz = cz;

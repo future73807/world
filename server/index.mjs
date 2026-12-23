@@ -25,7 +25,7 @@ const STATIC_DIR = staticArgIdx >= 0 && process.argv[staticArgIdx + 1] ? path.re
 const devArgIdx = process.argv.indexOf('--dev');
 const DEV_DIR = devArgIdx >= 0 && process.argv[devArgIdx + 1] ? path.resolve(process.cwd(), process.argv[devArgIdx + 1]) : null;
 const HOST = process.env.HOST || '127.0.0.1';
-const PREFERRED_PORT = Number(process.env.MIST_SERVER_PORT || process.env.API_PORT || (STATIC_DIR || DEV_DIR ? process.env.PORT || 3000 : 8787));
+const PREFERRED_PORT = Number(process.env.MIST_SERVER_PORT || process.env.API_PORT || (STATIC_DIR || DEV_DIR ? process.env.PORT || 5173 : 8787));
 let activePort = PREFERRED_PORT;
 let viteServer = null;
 
@@ -269,7 +269,7 @@ function sendJson(res, status, data) {
 // --------------------------------------------------------------------------- HTTP server
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url || '/', `http://127.0.0.1:${activePort || 3000}`);
+  const url = new URL(req.url || '/', `http://127.0.0.1:${activePort || 5173}`);
   const p = url.pathname;
   const method = req.method || 'GET';
 
@@ -515,9 +515,10 @@ function listenWithFallback(srv, preferredPort, host) {
   return new Promise((resolve, reject) => {
     let retried = false;
     const onError = (err) => {
-      if (err?.code === 'EADDRINUSE' && !retried && preferredPort !== 0) {
+      if ((err?.code === 'EADDRINUSE' || err?.code === 'EACCES') && !retried && preferredPort !== 0) {
         retried = true;
-        console.warn(`[server] 端口 ${preferredPort} 已被占用，自动切换为随机可用端口…`);
+        const reason = err.code === 'EACCES' ? '无权限或被系统保留' : '已被占用';
+        console.warn(`[server] 端口 ${preferredPort} ${reason}，自动切换为随机可用端口…`);
         srv.listen(0, host);
         return;
       }
@@ -556,8 +557,8 @@ async function start() {
   const displayHost = HOST === '0.0.0.0' ? 'localhost' : HOST;
   console.log(`[server] Mist Isles ${modeLabel} listening on http://${displayHost}:${activePort} (3D engine: ${b.engineLabel})`);
   if (!b.realBlender) {
-    console.log('[server] 未检测到内置 Blender，正在后台自动安装便携版 Blender 4.3.2…');
-    triggerPortableBlenderInstall('正在后台自动准备内置 Blender 4.3.2…', true);
+    console.log('[server] 未检测到本机或 tools/blender/ 中的 Blender，正在后台自动下载便携版 Blender 4.3.2 到 tools/blender/…');
+    triggerPortableBlenderInstall('未检测到 Blender，正在后台自动下载便携版 4.3.2…', true);
   }
   if (DEV_DIR || STATIC_DIR) {
     console.log(`\n  迷雾群岛  →  http://localhost:${activePort}/\n`);

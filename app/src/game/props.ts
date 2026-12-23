@@ -420,13 +420,15 @@ export function scatterTile(
     if (blocked(x, z, isSolidModel || entryForBlock?.kind === 'shrub')) return null;
     // Keep stamped gravel walking paths clear of blocking trees, boulders, and shrubs
     if (isSolidModel && field.isOnPath(x, z, 0.85)) return null;
-    // Keep 3D cave mouths, skylights, and flowing river channels clear of blocking trees & boulders
+    // Keep 3D cave mouths, skylights, waterfalls, and flowing river channels clear of blocking trees, canopies & boulders
     const caves = field.getCaves();
-    if (caves && caves.isNearEntrance(x, z, isSolidModel ? 3.8 : 2.1)) return null;
+    const isTreeLike = entryForBlock?.kind === 'tree';
+    if (caves && caves.isNearEntrance(x, z, isTreeLike ? 9.5 : isSolidModel ? 6.2 : 2.6)) return null;
     const hydro = field.getHydrology();
     if (hydro && !rule.water) {
+      if (isSolidModel && hydro.isNearWaterfall?.(x, z, isTreeLike ? 7.8 : 5.2)) return null;
       const hs = hydro.sample(x, z);
-      if (hs.inWater > (isSolidModel ? 0.08 : 0.35) || (isSolidModel && hs.bankWet > 0.32)) return null;
+      if (hs.inWater > 0.01 || hs.bankWet > (isSolidModel ? 0.35 : 0.62)) return null;
     }
     return { x, z, h, slope, nrm: [0, 1, 0] as [number, number, number] };
   };
