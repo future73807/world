@@ -585,19 +585,23 @@ button {
 /* reset control: a single quiet ghost button — the confirm dialog carries the
    warning colour, so the trigger stays neutral like every other row control */
 .btn-reset {
-  min-width: 112px;
-  height: 44px;
-  padding: 0 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 140px;
+  height: 42px;
+  padding: 0 20px;
   border-radius: var(--r-pill);
   border: 1px solid rgba(24, 70, 80, 0.16);
   background: #ffffff;
   color: var(--ink-strong);
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 600;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.08em;
   cursor: pointer;
   font-family: inherit;
-  transition: transform var(--t-fast) var(--ease), background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+  transition: transform var(--t-fast) var(--ease), background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
 
 .btn-reset:hover {
@@ -929,11 +933,12 @@ button {
 .dropdown select {
   appearance: none;
   -webkit-appearance: none;
-  min-width: 132px;
-  height: 40px;
-  padding: 0 40px 0 20px;
+  box-sizing: border-box;
+  width: 140px;
+  height: 42px;
+  padding: 0 38px 0 20px;
   border-radius: var(--r-pill);
-  border: 1px solid rgba(24, 70, 80, 0.12);
+  border: 1px solid rgba(24, 70, 80, 0.16);
   background: #ffffff;
   color: var(--ink-strong);
   font-family: inherit;
@@ -951,7 +956,8 @@ button {
 }
 
 .dropdown select:hover {
-  border-color: rgba(255, 255, 255, 0.55);
+  border-color: rgba(24, 70, 80, 0.34);
+  box-shadow: 0 4px 14px rgba(16, 56, 68, 0.1);
 }
 
 .dropdown select:focus-visible {
@@ -1564,6 +1570,41 @@ button {
   margin-top: 6px;
 }
 
+.wish-prereq {
+  margin-top: 22px;
+  padding: 16px 20px;
+  border-radius: 18px;
+  background: rgba(24, 70, 80, 0.055);
+  border: 1px solid rgba(24, 70, 80, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wish-prereq-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+  color: var(--ink);
+}
+
+.wish-prereq-item.ok {
+  color: #167a5c;
+}
+
+.wish-prereq-item.warn {
+  color: #b45309;
+}
+
+.wish-prereq-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: currentColor;
+}
+
 .wish-input {
   width: 100%;
   margin-top: 30px;
@@ -1588,6 +1629,12 @@ button {
 .wish-input:focus {
   border-color: var(--blue);
   box-shadow: 0 0 0 5px rgba(53, 199, 242, 0.18);
+}
+
+.wish-input:disabled {
+  background: rgba(24, 70, 80, 0.05);
+  color: rgba(24, 70, 80, 0.45);
+  cursor: not-allowed;
 }
 
 .wish-actions {
@@ -1622,9 +1669,13 @@ button {
   transform: translateY(0) scale(0.99);
 }
 
-.wish-submit.sending {
-  filter: saturate(0.6) brightness(1.05);
-  cursor: default;
+.wish-submit.sending,
+.wish-submit:disabled {
+  filter: saturate(0.25) brightness(1.04);
+  opacity: 0.72;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
 }
 
 .wish-dismiss {

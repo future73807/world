@@ -1170,8 +1170,8 @@ export function paintWorldCloudFog(
   const wf = getWorldFogGL();
   if (wf) {
     const { gl, canvas } = wf;
-    const rw = Math.max(1, Math.round(w * 0.78));
-    const rh = Math.max(1, Math.round(h * 0.78));
+    const rw = Math.max(1, Math.round(w));
+    const rh = Math.max(1, Math.round(h));
     if (canvas.width !== rw || canvas.height !== rh) {
       canvas.width = rw;
       canvas.height = rh;

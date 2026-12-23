@@ -2206,9 +2206,9 @@ export class Game {
       this.refreshBlockers();
       this.propRenderer.update(this.player.pos.x, this.player.pos.z, true);
 
-      // Optional Stage 3B: VLM Vision-in-the-Loop Critique (max 1 conservative refinement pass)
+      // Always-on Stage 3B: VLM Vision-in-the-Loop Critique (auto-skips on text-only models)
       let vlmFeedback: string | undefined;
-      if (this.settings.vlmCritique && spec.source === 'ai' && centerLive && !this.genCancel) {
+      if (spec.source === 'ai' && centerLive && !this.genCancel) {
         this.setGen('vlm', '正在执行 VLM 双视角视觉自检…', 0.96);
         try {
           const views = this.captureRegionViews(centerLive);
@@ -2599,9 +2599,9 @@ export class Game {
     return Math.ceil((half * 2) / 16) * 16;
   }
 
-  /** Chooses crisp map bake pixel resolution proportional to world span so expanded worlds never blur. */
+  /** Chooses crisp HiDPI map bake pixel resolution proportional to world span so maps stay razor-sharp. */
   private mapBakeSize(): number {
-    return this.minimapSpan > 480 ? 1024 : 768;
+    return this.minimapSpan > 480 ? 2048 : 1536;
   }
 
   // --------------------------------------------------------------------------- persistence

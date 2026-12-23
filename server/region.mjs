@@ -286,7 +286,7 @@ const PART_DOC = `每个自定义 3D 模型由 parts 数组组成，支持以下
 - house/cottage: { type:"house", at:[x,y,z], w, d, h, color:"#hex", color2:"#屋顶hex" }
 - lighthouse/tower: { type:"lighthouse", at:[x,y,z], r, h, color:"#hex", color2:"#条纹hex" }
 - windmill: { type:"windmill", at:[x,y,z], r, h, color:"#墙hex", color2:"#顶hex" }
-- castle: { type:"castle", at:[x,y,z], r, h, color:"#石墙hex", color2:"#尖顶hex" }
+- castle: { type:"castle", at:[x,y,z], r, h, color:"#石墙hex", color2:"#尖顶hex", rainbow:true(可选，梦幻七彩城堡专用) }
 - pagoda: { type:"pagoda", at:[x,y,z], r, h, color:"#墙hex", color2:"#飞檐hex" }
 - torii/shrine: { type:"torii", at:[x,y,z], w, h, color:"#朱红hex", color2:"#黑木hex" }
 - lantern: { type:"lantern", at:[x,y,z], h, color:"#石hex", color2:"#光hex" }
@@ -373,7 +373,7 @@ ${STAMP_DOC}
 function propsAndModelsPrompt(payload, terrain, catalog, realBlender) {
   const wish = (payload.wish || '').trim();
   const bpyHint = realBlender
-    ? '\n（当前已连接真实本机/便携版 Blender 4.x CLI：除 parts 外，你还可以给极复杂的核心地标可选提供简洁安全的 `bpy_code` 字段，仅使用 bpy/bmesh/math/mathutils/random 构建到 `out_meshes`；同时必须保留 `parts` 作为保底配方。）'
+    ? '\n（Blender 4.x 已默认内置就绪：由你自主判断是否需要调用 Blender 生成新模型——如果现有 156 项预制自然模型已足够表达玩家愿望，请直接返回 `"new_models": []`；若需创造独特建筑或主题奇观，除 parts 外还可为复杂核心地标提供简洁安全的 `bpy_code` 字段，仅使用 bpy/bmesh/math/mathutils/random 构建到 `bm`，同时保留 `parts` 作为保底配方。切忌把主题词拆成不相关的零碎物体，例如「彩虹城堡」应直接建造一座七彩尖塔梦幻城堡 `castle` 并设 `rainbow:true`，不要造灰城堡再硬塞大彩虹圈。）'
     : '';
   return {
     system: `你是《浮雾群岛》的【第2层空间场景图布景师 + 第3层 3D 建模师】。
@@ -381,7 +381,7 @@ function propsAndModelsPrompt(payload, terrain, catalog, realBlender) {
 主地形图章 stamps：${JSON.stringify(terrain.stamps || [])}。
 
 请严格根据玩家描述词完成三件事：
-1. 【缺失自定义 3D 模型 new_models（最多 3 个）】：凡是玩家描述中现成模型库里【没有】的核心建筑或奇观（如灯塔、风车、城堡、木屋、鸟居、宝塔、石灯笼、帆船、拱桥、雕像、水晶塔、凉亭、七彩彩虹拱、虹彩晶簇等），必须在 new_models 中用多部件配方创造专属 3D 模型。${bpyHint}
+1. 【按需决定是否调用 Blender 创建自定义 3D 模型 new_models（0~3 个）】：仅当玩家描述中包含 156 项预制模型库里【没有】的核心建筑或奇观（如城堡、灯塔、风车、木屋、鸟居、宝塔、石灯笼、帆船、拱桥、雕像、水晶塔、凉亭、彩虹桥等）时，才在 new_models 中建模；纯自然生态岛屿请直接留空 []。${bpyHint}
 2. 【显式空间构图 layout（2~8 条）】：把地标、村落、石灯笼小路、环湖晶簇/花环、岸边帆船等【核心构图关系】写成 layout 动作，并与 stamps 坐标精准呼应（例如木屋 cluster 放在 plateau 上、灯笼 line_along 放在 path 两侧、帆船 hero_place 设 zone:"shore"、彩虹拱 hero_place 放在湖心 zone:"water"）：
 ${LAYOUT_DOC}
 3. 【背景生态散落 props（4~9 条）】：从下方 156 个现成模型库中挑选树木、花草、岩石、荷花、珊瑚等自然生态填满其余自然区域（已在 layout 中摆放的地标不要重复放进 props）。
@@ -635,7 +635,30 @@ function detectWishHints(wish) {
     waterColor = '#42e8ff';
   }
 
-  const subjects = CUSTOM_SUBJECTS.filter((s) => s.re.test(text));
+  const rawSubjects = CUSTOM_SUBJECTS.filter((s) => s.re.test(text));
+  const isRainbowTheme = waterStyle === 'rainbow';
+  const hasArchitecturalSubject = rawSubjects.some((s) => !['ai_rainbow_arch', 'ai_prism_cluster'].includes(s.id));
+  const wantsStandaloneRainbowArch = /彩虹桥|彩虹拱|天虹|虹桥|rainbow\s*(arch|bridge)/i.test(text) || wantsLake || !hasArchitecturalSubject;
+
+  const subjects = [];
+  for (const s of rawSubjects) {
+    // When "彩虹" modifies a building (e.g. "彩虹城堡"), theme the building itself instead of spawning an unrelated water arch & prism ring
+    if ((s.id === 'ai_rainbow_arch' || s.id === 'ai_prism_cluster') && !wantsStandaloneRainbowArch) {
+      continue;
+    }
+    if (s.id === 'ai_castle' && isRainbowTheme) {
+      subjects.push({
+        ...s,
+        id: 'ai_rainbow_castle',
+        name: '梦幻彩虹城堡',
+        target_height: 11.2,
+        placement: { op: 'hero_place', at: [0, -6], zone: 'land', flattenRadius: 8.5, plateauH: 5.5 },
+        parts: [{ type: 'castle', at: [0, 0, 0], r: 3.6, h: 10.4, color: '#fff8f2', color2: '#ff6b8b', rainbow: true }],
+      });
+    } else {
+      subjects.push(s);
+    }
+  }
   const wantsOceanOnly =
     biome === 'ocean' &&
     !wantsLake &&
@@ -983,17 +1006,67 @@ function buildDeterministicSceneGraph(hints, terrain, newModels, subjectPairs) {
 }
 
 /** Local deterministic fallback when AI is disabled or unreachable — builds full Scene Graph + real/built-in 3D GLB! */
-export function buildLocalPlan(payload, catalog) {
+let _fusionRouterPromise = null;
+async function routeWishWithLocalModel(wish) {
+  if (!wish || !wish.trim()) return null;
+  try {
+    if (!_fusionRouterPromise) {
+      _fusionRouterPromise = import('../training/fusion_router.mjs')
+        .then((mod) => new mod.MistIslesFusionRouter().init())
+        .catch((err) => {
+          console.warn('[region] fusion router init failed:', err?.message || err);
+          return null;
+        });
+    }
+    const router = await _fusionRouterPromise;
+    if (!router) return null;
+    return await router.predict(wish);
+  } catch {
+    return null;
+  }
+}
+
+export function buildLocalPlan(payload, catalog, mlHint = null) {
   const wish = (payload.wish || '').trim();
   const hints = detectWishHints(wish);
+  if (mlHint?.flags?.length) {
+    const fl = new Set(mlHint.flags);
+    if (fl.has('waterfall')) hints.wantsWaterfall = true;
+    if (fl.has('cave')) hints.wantsCave = true;
+    if (fl.has('path')) hints.wantsPath = true;
+    if (fl.has('crystal_magic') && hints.wantsCave) hints.wantsCrystalCave = true;
+    const ensureSubject = (ids) => {
+      if (!hints.subjects.some((s) => ids.includes(s.id))) {
+        const found = CUSTOM_SUBJECTS.find((s) => ids.includes(s.id));
+        if (found) hints.subjects.push(found);
+      }
+    };
+    if (fl.has('village')) ensureSubject(['ai_cottage']);
+    if (fl.has('tower_castle')) ensureSubject(['ai_rainbow_castle', 'ai_castle', 'ai_lighthouse', 'ai_windmill']);
+    if (fl.has('shrine_pagoda')) ensureSubject(['ai_torii', 'ai_pagoda']);
+    if (fl.has('boat_harbor')) ensureSubject(['ai_ship']);
+    if (fl.has('crystal_magic') && !hints.subjects.some((s) => s.id === 'ai_rainbow_castle')) {
+      ensureSubject(['ai_crystal_tower', 'ai_prism_cluster', 'ai_rainbow_arch']);
+    }
+  }
   const natural = payload.climate?.biome || 'meadow';
-  const biome = hints.biome || (natural === 'ocean' && wish ? 'meadow' : natural);
-  const land = hints.feature === 'lake' ? 0.91 : hints.wantsLand ? (hints.preset?.land ?? 0.86) : (hints.preset?.land ?? 0.3);
-  const peak = hints.feature === 'lake' ? 4.6 : (hints.preset?.peak ?? (biome === 'highland' || biome === 'snow' || biome === 'volcanic' ? 13 : 6.5));
-  const rough = hints.feature === 'lake' ? 0.28 : (hints.preset?.rough ?? 0.42);
-  const feature = hints.feature ?? 'none';
-  const extent = hints.scale.extent;
-  const extentWhy = hints.scale.why;
+  const biome = (mlHint?.biome && BIOMES.includes(mlHint.biome))
+    ? mlHint.biome
+    : (hints.biome || (natural === 'ocean' && wish ? 'meadow' : natural));
+  const feature = (mlHint?.feature && mlHint.feature !== 'none' && ['volcano', 'peak', 'crater', 'pond', 'lake'].includes(mlHint.feature))
+    ? mlHint.feature
+    : (hints.feature ?? 'none');
+  const extent = (mlHint?.extent >= 1 && mlHint?.extent <= 4) ? mlHint.extent : hints.scale.extent;
+  const extentWhy = mlHint
+    ? `本地三路融合小模型判定 ${extent} 格（${BIOME_LABEL[biome] || biome}）`
+    : hints.scale.why;
+  const land = biome === 'ocean'
+    ? 0.28
+    : feature === 'lake'
+      ? 0.91
+      : Math.max(0.84, hints.preset?.land ?? 0.86);
+  const peak = feature === 'lake' ? 4.6 : (hints.preset?.peak ?? (biome === 'highland' || biome === 'snow' || biome === 'volcanic' ? 12.5 : 6.5));
+  const rough = feature === 'lake' ? 0.28 : Math.min(0.55, hints.preset?.rough ?? 0.40);
   const lakeRadius = feature === 'lake' ? (extent >= 3 ? 21 : extent === 2 ? 18 : 15) : undefined;
   const cleanedWish = wish
     .replace(/^(?:一座|一个|一片|一条|建有|拥有|带有|充满|有)+/g, '')
@@ -1022,10 +1095,10 @@ export function buildLocalPlan(payload, catalog) {
     extent,
     extentWhy,
     feature,
-    waterStyle: hints.waterStyle,
-    waterColor: hints.waterColor,
+    waterStyle: (mlHint?.water && WATER_STYLES.includes(mlHint.water) && mlHint.water !== 'normal') ? mlHint.water : hints.waterStyle,
+    waterColor: hints.waterColor ?? ({ rainbow: '#ff72d2', emerald: '#1de6a6', rose: '#ff7ab8', celestial: '#46a8ff', amber: '#ffb446', crystal: '#42e8ff' }[mlHint?.water] || undefined),
     lakeRadius,
-    accent: hints.waterColor,
+    accent: hints.waterColor ?? ({ rainbow: '#ff72d2', emerald: '#1de6a6', rose: '#ff7ab8', celestial: '#46a8ff', amber: '#ffb446', crystal: '#42e8ff' }[mlHint?.water] || undefined),
   };
 
   const subjectPairs = chosenSubjects.map((subj, idx) => ({ subj, modelId: new_models[idx].id }));
@@ -1091,7 +1164,7 @@ export async function generateRegion(payload, opts) {
       const aiBiome = BIOMES.includes(tRaw.biome) ? tRaw.biome : (hints.biome || 'meadow');
       const finalBiome = hints.biome && aiBiome === 'ocean' && hints.biome !== 'ocean' ? hints.biome : aiBiome;
       const rawLand = clamp(tRaw.land, 0, 1, 0.86);
-      const finalLand = hints.feature === 'lake' ? Math.max(0.88, rawLand) : hints.wantsLand ? Math.max(0.82, rawLand) : rawLand;
+      const finalLand = finalBiome === 'ocean' ? Math.min(0.42, rawLand) : hints.feature === 'lake' ? Math.max(0.88, rawLand) : Math.max(0.84, rawLand);
 
       const aiFeature = ['none', 'volcano', 'peak', 'crater', 'pond', 'lake'].includes(tRaw.feature) ? tRaw.feature : 'none';
       const finalFeature = hints.feature === 'lake' ? 'lake' : aiFeature !== 'none' ? aiFeature : (hints.feature ?? 'none');
@@ -1115,7 +1188,7 @@ export async function generateRegion(payload, opts) {
         biome: finalBiome,
         land: finalLand,
         peak: finalFeature === 'lake' ? clamp(tRaw.peak, 2.5, 7.5, 4.6) : clamp(tRaw.peak, 1.5, 22, hints.preset?.peak ?? 7.5),
-        rough: finalFeature === 'lake' ? clamp(tRaw.rough, 0.18, 0.42, 0.28) : clamp(tRaw.rough, 0.15, 0.9, hints.preset?.rough ?? 0.42),
+        rough: finalFeature === 'lake' ? clamp(tRaw.rough, 0.18, 0.42, 0.28) : clamp(tRaw.rough, 0.15, 0.55, Math.min(0.55, hints.preset?.rough ?? 0.42)),
         extent: finalExtent,
         extentWhy: finalExtentWhy,
         feature: finalFeature,
@@ -1148,13 +1221,11 @@ export async function generateRegion(payload, opts) {
       layout = sanitizeLayout(pRaw.layout, validIds, newIds);
       props = sanitizeProps(pRaw.props, validIds, newIds);
 
-      // Guarantee prompt-requested custom landmarks/structures are created & laid out even if LLM missed them
+      // Respect the LLM's decision on whether/how to invoke Blender:
+      // only backfill a custom model when the LLM returned zero new_models despite an explicit architectural landmark wish.
       const guaranteedPairs = [];
-      for (const subj of hints.subjects.slice(0, 3)) {
-        const matchedModel = newModels.find((nm) => nm.parts.some((pt) => pt.type === subj.parts[0]?.type));
-        if (matchedModel) {
-          guaranteedPairs.push({ subj, modelId: matchedModel.id });
-        } else if (newModels.length < 3) {
+      if (newModels.length === 0) {
+        for (const subj of hints.subjects.slice(0, 3)) {
           const fid = `${subj.id}_${Date.now().toString(36).slice(-3)}`;
           newModels.push({
             id: fid,
@@ -1221,20 +1292,26 @@ export async function generateRegion(payload, opts) {
       if (signal?.aborted || String(e?.message).includes('取消')) throw e;
       console.warn('[region] AI fallback:', e?.message || e);
       notes.push(`AI 调用回退：${e?.message || e}`);
-      const local = buildLocalPlan(payload, catalog);
+      const mlHint = await routeWishWithLocalModel(wish);
+      const local = buildLocalPlan(payload, catalog, mlHint);
       terrain = local.terrain;
       layout = local.layout;
       props = local.props;
       newModels = local.new_models;
-      sourceLabel = '内置空间场景图（AI 暂不可用）';
+      sourceLabel = mlHint ? '本地三路融合小模型（AI 回退）' : '内置空间场景图（AI 暂不可用）';
     }
   } else {
-    onStage?.('terrain_plan', '第 1 层：正在构建空间场景图、地形图章与功能分区…', 0.28);
-    const local = buildLocalPlan(payload, catalog);
+    onStage?.('terrain_plan', '第 1 层：本地三路融合小模型正在解析意象、地形与生态分区…', 0.28);
+    const mlHint = await routeWishWithLocalModel(wish);
+    const local = buildLocalPlan(payload, catalog, mlHint);
     terrain = local.terrain;
     layout = local.layout;
     props = local.props;
     newModels = local.new_models;
+    if (mlHint) {
+      sourceLabel = '本地三路融合小模型（BGE-ONNX）';
+      notes.push(`本地语义路由：地貌=${mlHint.biome} · 尺度=${mlHint.extent}格 · 水体=${mlHint.water} · 地标=${mlHint.feature}${mlHint.flags?.length ? ` · 要素=${mlHint.flags.join('/')}` : ''}`);
+    }
   }
 
   // ---- Layer 3 Execution: Build custom GLB models with Real Blender CLI or Built-in Node Fallback ----

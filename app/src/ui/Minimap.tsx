@@ -69,6 +69,7 @@ export function Minimap({ size, source, explored, px, pz, yaw, fogVersion, grid,
         const sx = srcSpan / 2 + (x / worldSpan) * srcSpan - sw / 2;
         const sy = srcSpan / 2 + (z / worldSpan) * srcSpan - sw / 2;
         ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(src, sx, sy, sw, sw, 0, 0, sSize, sSize);
 
         if (exp) {
@@ -94,7 +95,7 @@ export function Minimap({ size, source, explored, px, pz, yaw, fogVersion, grid,
               maskRect: { x: r.x, y: r.y, w: r.w, h: r.w },
               driftX: tSec * 11.0,
               driftY: tSec * 3.4,
-              resScale: 0.65,
+              resScale: 1.0,
               maskVersion: fv,
               slot: 'mini',
             },

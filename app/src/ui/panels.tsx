@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { aiApi, type BlenderInstallInfo, type StatusInfo } from '../game/aiClient';
+import { aiApi, type StatusInfo } from '../game/aiClient';
 import { IconClose, IconChevron } from './icons';
 
 export interface EngineSettings {
@@ -200,8 +200,6 @@ export function SettingsPanel({
   onClose,
   onResetWorld,
   onOpenModels,
-  aiStatus = null,
-  onStatusUpdated,
   resetting = false,
   dayTime = 0.42,
   dayClock = '10:05',
@@ -215,8 +213,6 @@ export function SettingsPanel({
   onClose: () => void;
   onResetWorld: () => void;
   onOpenModels: () => void;
-  aiStatus?: StatusInfo | null;
-  onStatusUpdated?: (s: StatusInfo) => void;
   resetting?: boolean;
   dayTime?: number;
   dayClock?: string;
@@ -226,145 +222,7 @@ export function SettingsPanel({
   onToggleDayPause?: () => void;
 }) {
   const [confirmReset, setConfirmReset] = useState(false);
-  const [installModalOpen, setInstallModalOpen] = useState(false);
-  const [installState, setInstallState] = useState<BlenderInstallInfo | null>(aiStatus?.blender_install ?? null);
-  const onStatusUpdatedRef = useRef(onStatusUpdated);
-  onStatusUpdatedRef.current = onStatusUpdated;
   const set = <K extends keyof EngineSettings>(k: K, v: EngineSettings[K]) => onChange({ ...settings, [k]: v });
-
-  // Refresh live engine status once whenever Settings opens
-  useEffect(() => {
-    let alive = true;
-    aiApi
-      .status()
-      .then((s) => {
-        if (!alive) return;
-        onStatusUpdatedRef.current?.(s);
-        if (s.blender_install) {
-          setInstallState(s.blender_install);
-          if (s.blender_install.status === 'running') setInstallModalOpen(true);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  // Live-poll Blender download & extraction progress while active
-  useEffect(() => {
-    if (installState?.status !== 'running') return;
-    let alive = true;
-    const id = window.setInterval(async () => {
-      try {
-        const st = await aiApi.blenderInstallStatus();
-        if (!alive) return;
-        setInstallState(st);
-        if (st.status === 'done') {
-          const fresh = await aiApi.status();
-          if (!alive) return;
-          onStatusUpdatedRef.current?.(fresh);
-          window.setTimeout(() => {
-            if (alive) setInstallModalOpen(false);
-          }, 900);
-        } else if (st.status !== 'running') {
-          const fresh = await aiApi.status();
-          if (alive) onStatusUpdatedRef.current?.(fresh);
-        }
-      } catch {
-        /* ignore transient poll hiccup */
-      }
-    }, 450);
-    return () => {
-      alive = false;
-      window.clearInterval(id);
-    };
-  }, [installState?.status]);
-
-  const startDownloadWithModal = async () => {
-    setInstallModalOpen(true);
-    setInstallState({
-      status: 'running',
-      progress: 0.02,
-      detail: '正在连接下载服务并准备 Blender 4.3.2…',
-      error: '',
-    });
-    try {
-      const st = await aiApi.startBlenderInstall();
-      setInstallState(st);
-      if (st.status === 'done') {
-        const fresh = await aiApi.status();
-        onStatusUpdated?.(fresh);
-        window.setTimeout(() => setInstallModalOpen(false), 800);
-      }
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      setInstallState({
-        status: 'failed',
-        progress: 0,
-        detail: msg,
-        error: msg,
-      });
-    }
-  };
-
-  const handleEngineChange = async (choice: 'blender' | 'builtin') => {
-    if (choice === 'builtin') {
-      try {
-        const fresh = await aiApi.saveBlenderConfig({ preferReal: false, autoInstall: false });
-        onStatusUpdated?.(fresh);
-      } catch {
-        /* ignore if local server offline */
-      }
-      return;
-    }
-
-    // Selected 'blender': enable real Blender CLI and auto-download with progress dialog if absent
-    try {
-      const fresh = await aiApi.saveBlenderConfig({ preferReal: true });
-      onStatusUpdated?.(fresh);
-      if (!fresh.blender.realBlender) {
-        await startDownloadWithModal();
-      }
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      setInstallModalOpen(true);
-      setInstallState({
-        status: 'failed',
-        progress: 0,
-        detail: msg,
-        error: msg,
-      });
-    }
-  };
-
-  const handleCancelDownload = async () => {
-    try {
-      await aiApi.cancelBlenderInstall();
-      const fresh = await aiApi.saveBlenderConfig({ preferReal: false, autoInstall: false });
-      onStatusUpdated?.(fresh);
-    } catch {
-      /* ignore */
-    }
-    setInstallState(null);
-    setInstallModalOpen(false);
-  };
-
-  const handleFallbackBuiltin = async () => {
-    try {
-      const fresh = await aiApi.saveBlenderConfig({ preferReal: false, autoInstall: false });
-      onStatusUpdated?.(fresh);
-    } catch {
-      /* ignore */
-    }
-    setInstallState(null);
-    setInstallModalOpen(false);
-  };
-
-  const bInfo = aiStatus?.blender;
-  const installing = installState?.status === 'running';
-  const engineValue: 'blender' | 'builtin' =
-    installing || (bInfo?.preferReal !== false && !!bInfo?.realBlender) ? 'blender' : 'builtin';
 
   const timeBadge = (
     <div className="settings-time ctl" role="group" aria-label="昼夜时间">
@@ -396,19 +254,6 @@ export function SettingsPanel({
           <button className="btn-reset ctl" onClick={onOpenModels}>
             打开配置
           </button>
-        </Row>
-        <Row label="3D 建模引擎" hint="选择 Blender 将自动下载内置便携版并启用真实建模">
-          <Dropdown
-            value={engineValue}
-            options={[
-              { v: 'blender', label: 'Blender' },
-              { v: 'builtin', label: '内置' },
-            ]}
-            onChange={(v) => void handleEngineChange(v as 'blender' | 'builtin')}
-          />
-        </Row>
-        <Row label="视觉自检验收 (VLM)" hint="AI 造物后自动截取双视角画面进行构图自检与至多 1 次微调（纯文本模型自动跳过）">
-          <Toggle on={settings.vlmCritique} onChange={(v) => set('vlmCritique', v)} />
         </Row>
         <Row label="渲染精度" hint="像素倍率 · 越高越清晰">
           <Slider
@@ -498,61 +343,6 @@ export function SettingsPanel({
         </Row>
       </div>
 
-      {installModalOpen &&
-        installState &&
-        createPortal(
-          <div className="confirm-overlay" role="dialog" aria-modal="true" aria-label="下载 Blender">
-            <div className="confirm-card blender-dl-card">
-              <h3>
-                {installState.status === 'done'
-                  ? 'Blender 已就绪'
-                  : installState.status === 'failed'
-                    ? 'Blender 下载失败'
-                    : '正在下载 Blender'}
-              </h3>
-              <p className="blender-dl-detail">
-                {installState.status === 'failed'
-                  ? installState.error || installState.detail || '网络连接异常，请重试'
-                  : installState.detail || '正在准备下载 Blender 4.3.2 便携版…'}
-              </p>
-              <div className="blender-dl-progress">
-                <div className="blender-dl-bar">
-                  <i
-                    className={installState.status === 'failed' ? 'err' : ''}
-                    style={{ transform: `scaleX(${Math.max(0.03, Math.min(1, installState.progress || 0))})` }}
-                  />
-                </div>
-                <span className="blender-dl-pct">
-                  {installState.status === 'failed' ? '失败' : `${Math.round((installState.progress || 0) * 100)}%`}
-                </span>
-              </div>
-              <div className="confirm-actions">
-                {installState.status === 'running' && (
-                  <button className="confirm-cancel ctl" onClick={() => void handleCancelDownload()}>
-                    取消下载
-                  </button>
-                )}
-                {installState.status === 'failed' && (
-                  <>
-                    <button className="confirm-cancel ctl" onClick={() => void handleFallbackBuiltin()}>
-                      改用内置
-                    </button>
-                    <button className="confirm-ok ctl" onClick={() => void startDownloadWithModal()}>
-                      重试下载
-                    </button>
-                  </>
-                )}
-                {installState.status === 'done' && (
-                  <button className="confirm-ok ctl" onClick={() => setInstallModalOpen(false)}>
-                    完成
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )}
-
       {confirmReset &&
         createPortal(
           <div className="confirm-overlay" role="alertdialog" aria-label="确认重置世界">
@@ -605,28 +395,66 @@ export function stageLabel(stage: string): string {
 
 /**
  * Region generation wish dialog (from E over any water OR clicking water on the World Map).
+ * Requires both a configured AI model and a ready Blender CLI before allowing creation.
  */
 export function GeneratePanel({
   onGenerate,
   onClose,
-  aiReady,
+  onOpenModels,
+  onStatusUpdated,
+  aiStatus,
   aiChecked,
   targetTile,
 }: {
   onGenerate: (wish: string) => void;
   onClose: () => void;
-  aiReady: boolean;
+  onOpenModels: () => void;
+  onStatusUpdated?: (s: StatusInfo) => void;
+  aiStatus: StatusInfo | null;
   aiChecked: boolean;
   targetTile?: { x: number; z: number } | null;
 }) {
   const [wish, setWish] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
+  const onStatusRef = useRef(onStatusUpdated);
+  onStatusRef.current = onStatusUpdated;
+
+  const aiReady = !!aiStatus?.configured;
+  const blenderReady = !!aiStatus?.blender?.realBlender;
+  const blenderInstall = aiStatus?.blender_install;
+  const blenderInstalling = blenderInstall?.status === 'running';
+  const canCreate = aiChecked && aiReady && blenderReady;
+
+  // Refresh status on open and poll while built-in Blender is installing in background
+  useEffect(() => {
+    let alive = true;
+    const refresh = () => {
+      aiApi
+        .status()
+        .then((s) => {
+          if (alive) onStatusRef.current?.(s);
+        })
+        .catch(() => {});
+    };
+    refresh();
+    if (!blenderReady) {
+      const id = window.setInterval(refresh, 1500);
+      return () => {
+        alive = false;
+        window.clearInterval(id);
+      };
+    }
+    return () => {
+      alive = false;
+    };
+  }, [blenderReady]);
 
   useEffect(() => {
-    inputRef.current?.focus();
-  }, []);
+    if (canCreate) inputRef.current?.focus();
+  }, [canCreate]);
 
   const submit = () => {
+    if (!canCreate) return;
     onGenerate(wish.trim());
     onClose();
   };
@@ -636,18 +464,43 @@ export function GeneratePanel({
       <div className="wish-dialog">
         <h2 className="wish-title">许下你的愿望</h2>
         <p className="wish-sub">
-          {targetTile
-            ? `将在选定海域（${targetTile.x}, ${targetTile.z}）开拓全新地貌与建筑`
-            : aiChecked && !aiReady
-              ? '留空将由迷雾自由生成新岛屿'
-              : '写下想要的风景、建筑或生态，留空由迷雾自由生成'}
+          {!aiChecked
+            ? '正在检查模型与内置 Blender 状态…'
+            : !canCreate
+              ? '开拓新岛需要先配置好 AI 模型并确保内置 Blender 就绪'
+              : targetTile
+                ? `将在选定海域（${targetTile.x}, ${targetTile.z}）开拓全新地貌与建筑`
+                : '写下想要的风景、建筑或生态，留空由 AI 自由发挥'}
         </p>
+
+        {aiChecked && !canCreate && (
+          <div className="wish-prereq">
+            <div className={`wish-prereq-item ${aiReady ? 'ok' : 'warn'}`}>
+              <span className="wish-prereq-dot" />
+              <span>
+                AI 模型：{aiReady ? `已配置（${aiStatus?.ai.model || '已就绪'}）` : '未配置（请先填写接口地址、模型名与 API Key）'}
+              </span>
+            </div>
+            <div className={`wish-prereq-item ${blenderReady ? 'ok' : 'warn'}`}>
+              <span className="wish-prereq-dot" />
+              <span>
+                Blender：
+                {blenderReady
+                  ? `已就绪（${aiStatus?.blender.version || 'Blender'}）`
+                  : blenderInstalling
+                    ? `后台自动安装中（${Math.round((blenderInstall?.progress || 0) * 100)}%）…`
+                    : '未就绪（正在尝试后台自动安装，或运行 npm run blender:install）'}
+              </span>
+            </div>
+          </div>
+        )}
 
         <input
           ref={inputRef}
           className="wish-input ctl"
-          placeholder="例如：有灯塔、樱花村庄、石灯笼小路、瀑布和水晶洞窟的海湾"
+          placeholder={canCreate ? '例如：梦幻彩虹城堡、樱花村庄与瀑布海湾' : '请先完成上方前置条件'}
           value={wish}
+          disabled={!canCreate}
           onChange={(e) => setWish(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') submit();
@@ -660,9 +513,21 @@ export function GeneratePanel({
           <button className="wish-dismiss ctl" onClick={onClose} aria-label="取消">
             取消
           </button>
-          <button className="wish-submit ctl" onClick={submit}>
-            确认开拓
-          </button>
+          {aiChecked && !aiReady ? (
+            <button
+              className="wish-submit ctl"
+              onClick={() => {
+                onClose();
+                onOpenModels();
+              }}
+            >
+              去配置模型
+            </button>
+          ) : (
+            <button className="wish-submit ctl" disabled={!canCreate} onClick={submit}>
+              {!aiChecked ? '检查中…' : !blenderReady ? (blenderInstalling ? 'Blender 准备中…' : 'Blender 未就绪') : '确认开拓'}
+            </button>
+          )}
         </div>
       </div>
     </div>

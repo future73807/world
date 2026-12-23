@@ -159,7 +159,7 @@ function instanceOf(entry: ModelEntry, x: number, y: number, z: number, slope: n
     _axis.set(-nrm[2], 0, nrm[0]);
     if (_axis.lengthSq() > 1e-6) {
       _axis.normalize();
-      const tiltWeight = isGroundCover ? 0.82 : isShrub ? 0.62 : 0.48;
+      const tiltWeight = isGroundCover ? 0.82 : isShrub ? 0.55 : entry.kind === 'tree' ? 0.1 : 0.42;
       _tilt.setFromAxisAngle(_axis, Math.acos(Math.max(-1, Math.min(1, nrm[1]))) * tiltWeight);
       _q.copy(_qy).premultiply(_tilt);
     } else {
@@ -189,7 +189,13 @@ function instanceOf(entry: ModelEntry, x: number, y: number, z: number, slope: n
     r = (col as { r: number }).r * s;
     top = y + (col as { h: number }).h * s;
   }
-  const crown = entry.kind === 'tree' || entry.kind === 'landmark';
+  const horizSpan = Math.max(entry.size[0], entry.size[2]) * s;
+  const visualR =
+    entry.kind === 'tree'
+      ? Math.max(r, horizSpan * 0.36)
+      : entry.kind === 'landmark' || entry.kind === 'rock'
+        ? Math.max(r, horizSpan * 0.48)
+        : Math.max(r, horizSpan * 0.42);
   return {
     model: entry.id,
     x,
@@ -200,7 +206,7 @@ function instanceOf(entry: ModelEntry, x: number, y: number, z: number, slope: n
     r,
     top,
     shape,
-    crownR: crown ? r + 1.15 * s : r,
+    crownR: visualR,
     solid,
     shrub: isShrub,
     spacing,
@@ -278,9 +284,16 @@ export function scatterTile(
     !!tile.spec.extra?.some((r) => r.landmark) ||
     !!explicitPlacements?.some((ep) => ep.op === 'hero_place');
   const isPromptTile = (tile.spec.source === 'ai' || tile.spec.source === 'local') && (hasExtra || hasExplicitLayout);
-  if (tile.props) {
-    for (const rule of tile.props) jobs.push({ rule, target: rule.n, priority: 2 });
-  } else {
+  const explicitPropModels = new Set<string>();
+  if (tile.props && tile.props.length > 0) {
+    for (const rule of tile.props) {
+      jobs.push({ rule, target: rule.n, priority: 2 });
+      explicitPropModels.add(rule.model);
+    }
+  }
+  // Always populate the full natural biome ecosystem (trees, shrubs, grass, wildflowers, rocks & wildlife/animals)
+  // so generated islands are complete living ecosystems rather than bare terrain with a few isolated props.
+  {
     const N = 7;
     const speciesSum = new Float64Array(SPECIES.length);
     const landmarkSum = new Float64Array(LANDMARKS.length);
@@ -295,10 +308,11 @@ export function scatterTile(
       }
     }
     const n = N * N;
-    const climateScale = isPromptTile ? 0.55 : 1.0;
+    const climateScale = isPromptTile ? 0.92 : 1.0;
     SPECIES.forEach((s, k) => {
+      if (explicitPropModels.has(s.model)) return;
       const a = speciesSum[k] / n;
-      if (a > 0.035) jobs.push({ rule: s, niche: s.niche, target: s.n * a * climateScale, priority: 0 });
+      if (a > 0.03) jobs.push({ rule: s, niche: s.niche, target: s.n * a * climateScale, priority: 0 });
     });
     // one climate landmark at most, unless the prompt card already supplies its own landmark(s)
     if (!hasExtraLandmark) {
@@ -340,11 +354,11 @@ export function scatterTile(
   // - Shrubs keep clear of boulders, trunks and other shrubs so bushes never clip into rocks
   // - Ground cover (grass/flowers) clears solid prop radii with a clean margin
   const limit = (spacing: number, solid: boolean, isShrub: boolean, selfR: number, p: PropInstance) => {
-    if (solid && p.solid) return Math.max(spacing, p.spacing, selfR + p.r + 0.45);
-    if ((solid && p.shrub) || (isShrub && p.solid)) return Math.max(1.25, Math.min(spacing, p.spacing) * 0.72, (solid ? selfR : p.r) + 0.75);
-    if (isShrub && p.shrub) return Math.max(1.15, Math.max(spacing, p.spacing) * 0.75);
+    if (solid && p.solid) return Math.max(spacing, p.spacing, selfR + p.crownR + 0.45);
+    if ((solid && p.shrub) || (isShrub && p.solid)) return Math.max(1.35, Math.min(spacing, p.spacing) * 0.75, (solid ? selfR : p.crownR) + 0.78);
+    if (isShrub && p.shrub) return Math.max(1.25, Math.max(spacing, p.spacing) * 0.8);
     if (solid) return 0; // solid prop placed after small ground cover ignores grass blades
-    if (p.solid) return p.r + 0.48; // ground cover keeps outside boulders & trunks
+    if (p.solid) return Math.max(p.r, p.crownR * 0.65) + 0.48; // ground cover keeps outside boulders & trunks
     return spacing * 0.52;
   };
   const crowded = (x: number, z: number, spacing: number, solid: boolean, isShrub: boolean, selfR: number) => {
@@ -401,8 +415,9 @@ export function scatterTile(
     }
     const slope = field.slope(x, z);
     if (slope > (rule.maxSlope ?? 0.7)) return null;
-    const isSolidModel = !!library.get(rule.model)?.entry.collide;
-    if (blocked(x, z, isSolidModel)) return null;
+    const entryForBlock = library.get(rule.model)?.entry;
+    const isSolidModel = !!entryForBlock?.collide;
+    if (blocked(x, z, isSolidModel || entryForBlock?.kind === 'shrub')) return null;
     // Keep stamped gravel walking paths clear of blocking trees, boulders, and shrubs
     if (isSolidModel && field.isOnPath(x, z, 0.85)) return null;
     // Keep 3D cave mouths, skylights, and flowing river channels clear of blocking trees & boulders
@@ -427,11 +442,18 @@ export function scatterTile(
     const spacing = rule.spacing ?? 1.2;
     const isSolid = !!entry.collide;
     const isShrub = entry.kind === 'shrub';
-    const baseR = isSolid
+    const avgScale = (entry.scale[0] + entry.scale[1]) * 0.5 * (rule.scale ? (rule.scale[0] + rule.scale[1]) * 0.5 : 1);
+    const colR = isSolid
       ? Array.isArray(entry.collide)
-        ? Math.max(...entry.collide.map((c) => Math.hypot(c.x, c.z) + c.r))
-        : (entry.collide as { r: number }).r
+        ? Math.max(...entry.collide.map((c) => Math.hypot(c.x, c.z) + c.r)) * avgScale
+        : (entry.collide as { r: number }).r * avgScale
       : 0;
+    const horizSpan = Math.max(entry.size[0], entry.size[2]) * avgScale;
+    const baseR = isSolid
+      ? entry.kind === 'tree'
+        ? Math.max(colR, horizSpan * 0.36)
+        : Math.max(colR, horizSpan * 0.48)
+      : horizSpan * 0.35;
     if (rule.landmark) {
       // A rainbow arch on a lake tile spans dramatically right across the lake basin!
       if (tile.feature?.type === 'lake' && /rainbow|prism_arch|虹/i.test(rule.model)) {
@@ -449,8 +471,9 @@ export function scatterTile(
         const c = candidate(job, 0.32);
         if (c && !crowded(c.x, c.z, spacing, true, false, baseR) && (!best || c.slope < best.slope)) best = c;
       }
-      // Fallback pass for steep mountain/volcano tiles so requested landmarks still land cleanly
-      if (!best) {
+      // Fallback pass for steep mountain/volcano land tiles (never relocate underwater rules onto dry land!)
+      const isUnderwaterRule = rule.maxH !== undefined && rule.maxH < 0;
+      if (!best && !isUnderwaterRule) {
         const relaxedJob: Job = {
           ...job,
           rule: {
@@ -599,11 +622,18 @@ export function scatterUnderwater(
     if (!lib) continue;
     const entry = lib.entry;
     const isSolid = !!entry.collide;
-    const baseR = isSolid
+    const avgScale = (entry.scale[0] + entry.scale[1]) * 0.5 * (spec.scale ? (spec.scale[0] + spec.scale[1]) * 0.5 : 1);
+    const colR = isSolid
       ? Array.isArray(entry.collide)
-        ? Math.max(...entry.collide.map((c) => Math.hypot(c.x, c.z) + c.r))
-        : (entry.collide as { r: number }).r
+        ? Math.max(...entry.collide.map((c) => Math.hypot(c.x, c.z) + c.r)) * avgScale
+        : (entry.collide as { r: number }).r * avgScale
       : 0;
+    const horizSpan = Math.max(entry.size[0], entry.size[2]) * avgScale;
+    const baseR = isSolid
+      ? entry.kind === 'tree'
+        ? Math.max(colR, horizSpan * 0.36)
+        : Math.max(colR, horizSpan * 0.48)
+      : horizSpan * 0.35;
     const isCoral = spec.model.startsWith('coral_') || spec.model === 'beach_starfish' || spec.model.startsWith('cc0_crystal');
     let made = 0;
     let tries = spec.target * 24 + 90;

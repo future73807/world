@@ -347,8 +347,8 @@ export class CaveField {
       // Cut strictly inside the recessed tunnel interior (shifted +1.6 BU inward so outer terrain stays intact!)
       const px = c.mouthX + c.inDirX * 1.65;
       const pz = c.mouthZ + c.inDirZ * 1.65;
-      if (Math.hypot(cx - px, cz - pz) < c.mouthRadius * 0.86) return true;
-      if (Math.hypot(cx - c.skylightX, cz - c.skylightZ) < c.skylightRadius * 0.92) return true;
+      // Keep cave mouth cleanly framed by rock collar; avoid punching jagged skylight holes into open hillsides
+      if (Math.hypot(cx - px, cz - pz) < c.mouthRadius * 0.78) return true;
     }
     return false;
   }
@@ -414,8 +414,7 @@ export class CaveField {
       if (bestD < bestRadius + 0.85 && y >= bestFloor - 1.6 && y <= bestCeil + 0.8) {
         const normR = clamp(bestD / Math.max(0.5, bestRadius), 0, 1);
         const archCeil = bestFloor + (bestCeil - bestFloor) * Math.sqrt(Math.max(0.08, 1 - normR * normR * 0.72));
-        const skyD = Math.hypot(x - c.skylightX, z - c.skylightZ);
-        const finalCeil = skyD < c.skylightRadius * 0.78 ? c.skylightTopY + 8 : archCeil;
+        const finalCeil = archCeil;
 
         let pushX = 0;
         let pushZ = 0;
@@ -600,13 +599,12 @@ export class CaveWorld {
 
       // 2. Smooth-sculpted biome-tinted portal arch boulders anchored flush to hillside terrain (zero poking boxes!)
       this.addPortalArchBoulders(cg, c, mouthTerrainCol, rng, heightFn);
-      this.addSkylightRimRocks(cg, c, mouthTerrainCol, rng, heightFn);
 
-      // 3. Soft Fresnel-faded diagonal skylight sunbeam cone (zero hard cylinder edges!)
-      const beamH = Math.max(4.8, c.skylightTopY - c.hallY + 1.0);
-      const beamGeo = new THREE.CylinderGeometry(c.skylightRadius * 0.72, c.skylightRadius * 1.55, beamH, 24, 1, true);
+      // 3. Soft ambient light shaft kept strictly inside the cave hall (never pokes through the hillside above)
+      const beamH = Math.max(2.6, c.hallCeilH - 0.35);
+      const beamGeo = new THREE.CylinderGeometry(c.skylightRadius * 0.58, c.skylightRadius * 1.35, beamH, 24, 1, true);
       const beamMesh = new THREE.Mesh(beamGeo, this.beamMat);
-      beamMesh.position.set(c.skylightX, c.hallY + beamH * 0.5 - 0.15, c.skylightZ);
+      beamMesh.position.set(c.skylightX, c.hallY + beamH * 0.5, c.skylightZ);
       beamMesh.rotation.set(0.07, 0, -0.05);
       beamMesh.renderOrder = 4;
       cg.add(beamMesh);
@@ -724,31 +722,7 @@ export class CaveWorld {
       indices.push(lastRowStart + r, lastRowStart + r + 1, backCenterIdx);
     }
 
-    // Skylight vertical rocky chimney connecting hall ceiling cleanly to hilltop rim
-    const skySegs = 14;
-    const skyRings = 4;
-    const skyBaseIdx = positions.length / 3;
-    for (let ring = 0; ring <= skyRings; ring++) {
-      const f = ring / skyRings;
-      const ry = lerp(hall.y + hall.ceilH * 0.72, c.skylightTopY + 0.15, f);
-      const rad = lerp(c.skylightRadius * 1.32, c.skylightRadius * 0.96, f);
-      for (let s = 0; s <= skySegs; s++) {
-        const ang = (s / skySegs) * Math.PI * 2;
-        const jit = 0.94 + Math.sin(ang * 3 + ring * 2.1) * 0.07;
-        positions.push(c.skylightX + Math.cos(ang) * rad * jit, ry, c.skylightZ + Math.sin(ang) * rad * jit);
-        col.copy(rockMid).lerp(rockTop, f);
-        colors.push(col.r, col.g, col.b);
-      }
-      if (ring < skyRings) {
-        const stride = skySegs + 1;
-        const r0 = skyBaseIdx + ring * stride;
-        const r1 = skyBaseIdx + (ring + 1) * stride;
-        for (let s = 0; s < skySegs; s++) {
-          indices.push(r0 + s, r1 + s, r0 + s + 1);
-          indices.push(r0 + s + 1, r1 + s, r1 + s + 1);
-        }
-      }
-    }
+    // Keep cave hall dome cleanly sealed underground without poking a chimney through the hilltop.
 
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -783,27 +757,6 @@ export class CaveWorld {
       const size = (i === 5 ? 1.48 : 1.02) + rng() * 0.34;
       const rock = this.makeSculptedCaveBoulder(size, c.theme, terrainCol, rng);
       rock.position.set(bx, by, bz);
-      cg.add(rock);
-    }
-  }
-
-  private addSkylightRimRocks(
-    cg: THREE.Group,
-    c: CaveSpec,
-    terrainCol: THREE.Color,
-    rng: () => number,
-    heightFn?: (x: number, z: number) => number,
-  ): void {
-    const count = 8;
-    for (let i = 0; i < count; i++) {
-      const ang = (i / count) * Math.PI * 2 + rng() * 0.3;
-      const rad = c.skylightRadius + 0.38 + rng() * 0.28;
-      const bx = c.skylightX + Math.cos(ang) * rad;
-      const bz = c.skylightZ + Math.sin(ang) * rad;
-      const by = heightFn ? heightFn(bx, bz) : c.skylightTopY;
-      const sz = 0.64 + rng() * 0.36;
-      const rock = this.makeSculptedCaveBoulder(sz, c.theme, terrainCol, rng);
-      rock.position.set(bx, by - sz * 0.25, bz);
       cg.add(rock);
     }
   }

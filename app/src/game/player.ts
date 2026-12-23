@@ -251,7 +251,7 @@ export class Player {
 
     // solid props: circle-vs-circle push-out, then strip the velocity component
     // driving into the obstacle, so the slime slides along trunks and boulders
-    const slideRadius = 0.52;
+    const slideRadius = 0.62;
     for (const b of this.colliders) {
       if (b.top < this.pos.y + 0.35) continue; // low enough to walk over
       const dx = this.pos.x - b.x;
@@ -400,13 +400,12 @@ export class Player {
     // lean into movement and into turns — a slime should visibly slant its whole
     // body into the direction it pours toward
     const yawRate = wrapAngle(this.targetYaw - this.yaw);
-    this.strafeLean = damp(this.strafeLean, THREE.MathUtils.clamp(yawRate * 0.62, -0.42, 0.42), 7, dt);
-    const forwardLean = speedRatio * (wading ? 0.2 : 0.32) + this.sprintBlend * (wading ? 0.06 : 0.14);
+    this.strafeLean = damp(this.strafeLean, THREE.MathUtils.clamp(yawRate * 0.22, -0.10, 0.10), 10, dt);
+    const targetForwardLean = speedRatio * (wading ? 0.05 : 0.08) + this.sprintBlend * (wading ? 0.02 : 0.04);
 
-    // the body stays UPRIGHT; the base skirt (in slime.update) bends to follow
-    // the terrain instead — conforming without tipping the gel over
-    this.visual.rotation.x = forwardLean;
-    this.visual.rotation.z = -this.strafeLean * 0.8;
+    // Keep the slime cleanly upright with only a subtle cute forward/turn wobble (no tipping over!)
+    this.visual.rotation.x = damp(this.visual.rotation.x, targetForwardLean, 10, dt);
+    this.visual.rotation.z = -this.strafeLean * 0.65;
 
     // jelly squash on take-off/landing arcs — big splat, springy rebound
     if (this.grounded && this.landTimer > 0) {

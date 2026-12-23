@@ -1,0 +1,1775 @@
+{
+  "train_seconds": 96.2,
+  "best_step": 1000,
+  "head_params": 959644,
+  "val": {
+    "biome_acc": 1.0,
+    "extent_acc": 0.9967,
+    "water_acc": 1.0,
+    "feature_acc": 1.0,
+    "flags_f1": 1.0,
+    "macro_avg": 0.9993
+  },
+  "real_wiki_test": {
+    "biome_acc": 0.93,
+    "extent_acc": 0.99,
+    "water_acc": 1.0,
+    "feature_acc": 0.92,
+    "flags_f1": 1.0,
+    "macro_avg": 0.968
+  },
+  "unseen_poetic": {
+    "biome_acc": 1.0,
+    "extent_acc": 1.0,
+    "water_acc": 0.94,
+    "feature_acc": 0.98,
+    "flags_f1": 1.0,
+    "macro_avg": 0.984
+  },
+  "zero_shot_metaphor": {
+    "biome_acc": 1.0,
+    "extent_acc": 1.0,
+    "water_acc": 0.9,
+    "feature_acc": 0.9,
+    "flags_f1": 1.0,
+    "macro_avg": 0.96
+  },
+  "wiki_test_samples": [
+    {
+      "wish": "鸣沙山 (敦煌)，位于甘肃敦煌城南，以山中的月牙泉出名",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "鸣沙山 (木垒县)，位于新疆木垒哈萨克自治县",
+      "pred": {
+        "biome": "desert",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "冻原（又称为苔原），生物群系的一种，永久冻土分布广泛，降水量较少，可分为极圈冻原、高山冻原两类",
+      "pred": {
+        "biome": "tundra",
+        "extent": 1,
+        "water": "normal",
+        "feature": "peak",
+        "flags": []
+      }
+    },
+    {
+      "wish": "火山是地表下在岩浆库中的高温岩浆及其有关的气体、碎屑从行星的地壳中喷出而形成的，具有特殊形态的地质结构",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 1,
+        "water": "normal",
+        "feature": "volcano",
+        "flags": []
+      }
+    },
+    {
+      "wish": "岩石圈由若干板块组成，它们漂浮在地幔的软流层之上，在板块的交界处岩石圈比较破碎，地下岩浆容易在此喷发形成火山",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 1,
+        "water": "normal",
+        "feature": "volcano",
+        "flags": []
+      }
+    },
+    {
+      "wish": "火山可以分为死火山、休眠火山和活火山",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 1,
+        "water": "normal",
+        "feature": "volcano",
+        "flags": []
+      }
+    },
+    {
+      "wish": "在一段时间内，没有出现喷发事件的活火山叫做睡火山（休眠火山）",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 1,
+        "water": "normal",
+        "feature": "volcano",
+        "flags": []
+      }
+    },
+    {
+      "wish": "另外还有一种泥火山，它在科学上严格来说不属于火山，但是许多社会大众也把它看作是火山的一种类型",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 1,
+        "water": "normal",
+        "feature": "volcano",
+        "flags": []
+      }
+    },
+    {
+      "wish": "火山爆发可能会造成许多危害，常伴有地震，影响范围不仅在火山爆发附近",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 1,
+        "water": "normal",
+        "feature": "volcano",
+        "flags": []
+      }
+    },
+    {
+      "wish": "其中一个危险是火山灰可能对飞机构成威胁，特别是那些喷气发动机，其中灰尘颗粒可以在高温下熔化; 熔化的颗粒随后粘附到涡轮机叶片并改变它们的形状，从而中断涡轮发动机的操作",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 1,
+        "water": "normal",
+        "feature": "volcano",
+        "flags": []
+      }
+    },
+    {
+      "wish": "大型爆发可能会影响气温，火山灰和硫酸液滴遮挡太阳辐射并冷却地球的低层大气（或对流层）; 然而，它们也吸收地球辐射的热量，从而使高层大气（或平流层）变暖",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 1,
+        "water": "normal",
+        "feature": "volcano",
+        "flags": []
+      }
+    },
+    {
+      "wish": "历史上，火山冬天造成了灾难性的饥荒",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 1,
+        "water": "normal",
+        "feature": "volcano",
+        "flags": []
+      }
+    },
+    {
+      "wish": "虽然火山喷发会对人类造成危害，但同时它也带来一些好处",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 1,
+        "water": "normal",
+        "feature": "volcano",
+        "flags": []
+      }
+    },
+    {
+      "wish": "“赛里木”为哈萨克语音译，意为“祝愿（丝绸之路行人平安）”，也有蒙古语“山脊梁上的湖”音译之说",
+      "pred": {
+        "biome": "highland",
+        "extent": 2,
+        "water": "normal",
+        "feature": "lake",
+        "flags": []
+      }
+    },
+    {
+      "wish": "又名三台海子，因湖东岸的三台（即清代设立的鄂勒著依图博木军）而得名",
+      "pred": {
+        "biome": "meadow",
+        "extent": 2,
+        "water": "normal",
+        "feature": "lake",
+        "flags": []
+      }
+    },
+    {
+      "wish": "严岛神社（日语：厳島神社〔嚴島神社〕／いつくしまじんじゃ／イツクシマジンジャ，罗马化：itukushimajinja）一般是指位于日本广岛县廿日市市境内岛屿 —— 严岛（旧名宫岛）的神社",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "shrine_pagoda"
+        ]
+      }
+    },
+    {
+      "wish": "神社创建于约公元593年，拥有约一千四百年的历史，为日本国内其他约五百座严岛神社的总本社",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "shrine_pagoda"
+        ]
+      }
+    },
+    {
+      "wish": "神社主要祭奉宗像三女神（田心姬命、市杵岛姬命、湍津姬命），其中严岛之名即来自市杵岛姫命",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "shrine_pagoda"
+        ]
+      }
+    },
+    {
+      "wish": "严岛神社修筑于濑户内海海滨的潮间带上，神社前方立于海中的大型鸟居是被誉为“日本三景”之一，为严岛境内最知名的地标",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "shrine_pagoda"
+        ]
+      }
+    },
+    {
+      "wish": "严岛神社的大部分建筑结构均被日本政府列为国宝，神社亦收藏许多国宝级的文物",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "shrine_pagoda"
+        ]
+      }
+    },
+    {
+      "wish": "神社在1996年时与后方弥山的原始林区登录于世界遗产名单中",
+      "pred": {
+        "biome": "forest",
+        "extent": 2,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "shrine_pagoda"
+        ]
+      }
+    },
+    {
+      "wish": "西侧是澳大利亚的昆士兰州；东侧是新喀里多尼亚岛和瓦努阿图；东北为所罗门群岛；北为新几内亚",
+      "pred": {
+        "biome": "meadow",
+        "extent": 4,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "也因第二次世界大战的美日珊瑚海海战而闻名世界",
+      "pred": {
+        "biome": "ocean",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "珊瑚海的珊瑚礁和岛屿拥有特别丰富的鸟类和水生生物，是热门旅游目的地",
+      "pred": {
+        "biome": "ocean",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "苏格兰高地人烟稀少，有多座山脉，包括英国境内最高峰本内维斯山",
+      "pred": {
+        "biome": "highland",
+        "extent": 4,
+        "water": "normal",
+        "feature": "peak",
+        "flags": []
+      }
+    },
+    {
+      "wish": "虽然它位于人口密集的大不列颠岛上，但这里的人口密度甚至少于相近纬度的瑞典和挪威等地",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "冰山是一块大若山川的冰，脱离了陆上的冰川或冰架，并漂浮在广阔的水面上",
+      "pred": {
+        "biome": "glacier",
+        "extent": 1,
+        "water": "normal",
+        "feature": "peak",
+        "flags": []
+      }
+    },
+    {
+      "wish": "由于冰山质地结实坚硬、体积大，与船擦撞时常导致船难，其中较著名的有1912年所发生的泰坦尼克号（RMS Titanic）船难",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "boat_harbor"
+        ]
+      }
+    },
+    {
+      "wish": "由于冰山容易造成海上作业的危险，目前已经组成国际冰山巡逻队来监测世界冰山的动向，各国也有相关的监测系统",
+      "pred": {
+        "biome": "glacier",
+        "extent": 1,
+        "water": "normal",
+        "feature": "peak",
+        "flags": []
+      }
+    },
+    {
+      "wish": "蜀南竹海是四川南部地区的旅游胜地，位于宜宾市长宁、江安两县，是极少数以竹类资源著称的旅游景点",
+      "pred": {
+        "biome": "jungle",
+        "extent": 2,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "其它还有斑竹、水竹、毛竹、人面竹、琴丝竹、慈竹、绵竹、花竹、凹竹等等",
+      "pred": {
+        "biome": "jungle",
+        "extent": 2,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "热带雨林主要分布于东南亚、澳大利亚、南美洲亚马孙河流域、非洲刚果河流域、中美洲、墨西哥和许多太平洋岛屿",
+      "pred": {
+        "biome": "jungle",
+        "extent": 2,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "由于现时有超过四分之一的现代药物是由热带雨林植物所提炼，所以热带雨林也被称为“世界上最大的药房”",
+      "pred": {
+        "biome": "jungle",
+        "extent": 2,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "热带雨林树木茂密且品种繁杂，形成了庞大的层状结构，但实际上由于阳光难以穿透层状结构而到达地面，所以底层灌木丛并不多，这也为人类及动物徒步穿越树林提供了大便利",
+      "pred": {
+        "biome": "jungle",
+        "extent": 2,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "由于热带雨林提供了植物优异的生长条件，阳光的照射将使地表很快地被密集而纠缠的藤蔓、灌木丛、树苗占据，从而形成了丛林",
+      "pred": {
+        "biome": "jungle",
+        "extent": 2,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "贡嘎山（藏语：མི་ཉག་གངས་དཀར་རི་བོ་，康方言拼音方案：Mi'nyâg Gong'ga Riwo）是位于中国四川省甘孜藏族自治州康定市、泸定县及雅安市石棉县之间的一座山",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "一般认为，贡嘎山指的是一个包含了若干座山峰的山块；狭义上则特指其中的最高峰木雅贡嘎山（或直称贡嘎山，英语：Minya Konka，或汉语拼音：Gongga Shan）",
+      "pred": {
+        "biome": "highland",
+        "extent": 1,
+        "water": "normal",
+        "feature": "peak",
+        "flags": []
+      }
+    },
+    {
+      "wish": "2023年10月，中国自然资源部公布贡嘎山高程数据为7508.9米",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "其西北面通过苏伊士运河与地中海相连，南面通过曼德海峡与亚丁湾相连",
+      "pred": {
+        "biome": "highland",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "红海是印度洋的陆间海，实际是东非大裂谷的北部延伸",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "冰川（英语：glacier）是指大量冰块堆积形成如同河川般的地理景观",
+      "pred": {
+        "biome": "glacier",
+        "extent": 1,
+        "water": "normal",
+        "feature": "peak",
+        "flags": []
+      }
+    },
+    {
+      "wish": "是一巨大的流动固体，是在高寒地区由层层积雪堆叠而成的巨大冰川冰",
+      "pred": {
+        "biome": "glacier",
+        "extent": 1,
+        "water": "normal",
+        "feature": "peak",
+        "flags": []
+      }
+    },
+    {
+      "wish": "在终年冰封的高山或两极地区，多年的积雪经重力或冰川之间的压力，沿斜坡向下滑形成冰川",
+      "pred": {
+        "biome": "glacier",
+        "extent": 1,
+        "water": "normal",
+        "feature": "peak",
+        "flags": []
+      }
+    },
+    {
+      "wish": "受重力作用而移动的冰川称为山岳冰川或谷冰川，而受冰川之间的压力作用而移动的则称为大陆冰川或冰帽",
+      "pred": {
+        "biome": "glacier",
+        "extent": 4,
+        "water": "normal",
+        "feature": "peak",
+        "flags": []
+      }
+    },
+    {
+      "wish": "两极地区的冰川又名大陆冰川，覆盖范围较广，是冰河时期遗留下来的",
+      "pred": {
+        "biome": "glacier",
+        "extent": 4,
+        "water": "normal",
+        "feature": "peak",
+        "flags": []
+      }
+    },
+    {
+      "wish": "冰川是地球上最大的淡水资源，也是地球上继海洋以后最大的天然水库",
+      "pred": {
+        "biome": "glacier",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "七大洲都有冰川，大洋洲的冰川都在岛屿上，不在澳洲大陆上",
+      "pred": {
+        "biome": "glacier",
+        "extent": 4,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "由于冰川形成于长年封冻地区，所以对冰川的研究，可以帮我们找到远古时代的地质信息",
+      "pred": {
+        "biome": "glacier",
+        "extent": 1,
+        "water": "normal",
+        "feature": "peak",
+        "flags": []
+      }
+    },
+    {
+      "wish": "由于温室效应在高纬度地区和高海拔地区格外明显，地球上的冰川正以惊人的速度消失",
+      "pred": {
+        "biome": "glacier",
+        "extent": 1,
+        "water": "normal",
+        "feature": "peak",
+        "flags": []
+      }
+    },
+    {
+      "wish": "五重塔（ごじゅうのとう）是佛塔的形式之一",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "shrine_pagoda"
+        ]
+      }
+    },
+    {
+      "wish": "指楼阁形式的层塔之中，有五层屋顶的塔",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "起源为卒塔婆，从下而上，由地・水・火・风・空组成，分别代表五个世界，代表佛教的宇宙观",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "甘肃张掖国家地质公园又称张掖世界地质公园、张掖七彩丹霞景区、张掖七彩丹霞旅游景区，位于中国甘肃省张掖市，规划面积322平方千米（124平方英里），为国家5A级旅游景区",
+      "pred": {
+        "biome": "badlands",
+        "extent": 1,
+        "water": "rainbow",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "2012年4月，“甘肃张掖丹霞地质公园”国家地质公园（建设）资格被国土资源部批准",
+      "pred": {
+        "biome": "badlands",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "这里曾因其色彩斑斓的岩石地貌而被中国多家媒体选为中国最美地貌之一，于2008年1月被甘肃省人民政府批准为省级“肃南－临泽丹霞地貌风景名胜区”",
+      "pred": {
+        "biome": "badlands",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "2020年1月7日，张掖七彩丹霞旅游景区升级为国家5A级旅游景区",
+      "pred": {
+        "biome": "badlands",
+        "extent": 1,
+        "water": "rainbow",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "2020年7月7日，在法国巴黎召开的联合国教科文组织执行局第209次会议，中国推荐申报的湖南湘西、甘肃张掖地质公园正式获批联合国教科文组织“世界地质公园”称号",
+      "pred": {
+        "biome": "meadow",
+        "extent": 2,
+        "water": "normal",
+        "feature": "lake",
+        "flags": []
+      }
+    },
+    {
+      "wish": "喀拉喀托火山（印尼语：Krakatau）是一个位于印度尼西亚巽他海峡中的火山臼",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 1,
+        "water": "normal",
+        "feature": "volcano",
+        "flags": []
+      }
+    },
+    {
+      "wish": "该火山臼由四座火山岛组成的，为火山岛群（喀拉喀托群岛）的一部分",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 4,
+        "water": "normal",
+        "feature": "volcano",
+        "flags": []
+      }
+    },
+    {
+      "wish": "其中两座火山岛被称为班让岛和塞尔通岛",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 3,
+        "water": "normal",
+        "feature": "volcano",
+        "flags": []
+      }
+    },
+    {
+      "wish": "另一座火山岛拉卡塔岛为1883年喀拉喀托火山爆发中唯一一座未完全摧毁的火山，也是原喀拉喀托岛的残存部分",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 3,
+        "water": "normal",
+        "feature": "volcano",
+        "flags": []
+      }
+    },
+    {
+      "wish": "最后一座火山岛喀拉喀托之子火山是于1927年产生的活火山，其亦被称呼为喀拉喀托火山",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 3,
+        "water": "normal",
+        "feature": "volcano",
+        "flags": []
+      }
+    },
+    {
+      "wish": "喀拉喀托火山在历史上最著名的一次是1883年等级为VEI-6的大爆发，释放出250亿立方米的物质，远在毛里求斯岛都能够听到这次喷发的剧烈声响",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 1,
+        "water": "normal",
+        "feature": "volcano",
+        "flags": []
+      }
+    },
+    {
+      "wish": "这次喷发以及继发的海啸摧毁了数百个村庄和城市，五万多人死于非命，",
+      "pred": {
+        "biome": "meadow",
+        "extent": 2,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "village"
+        ]
+      }
+    },
+    {
+      "wish": "同时造成全球进入4年的火山冬天",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 1,
+        "water": "normal",
+        "feature": "volcano",
+        "flags": []
+      }
+    },
+    {
+      "wish": "原有的喀拉喀托火山的三分之二在爆发中消失，新的火山活动自1927年又产生了一个不断成长的火山岛，名为喀拉喀托之子火山",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 1,
+        "water": "normal",
+        "feature": "volcano",
+        "flags": []
+      }
+    },
+    {
+      "wish": "1927年，第四座岛屿喀拉喀托之子火山（或Anak Krakatoa）从1883年形成的火山口冒出",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 1,
+        "water": "normal",
+        "feature": "volcano",
+        "flags": []
+      }
+    },
+    {
+      "wish": "自20世纪末以来，又有新的喷发活动，其中一次大崩溃引起了2018年巽他海峡海啸",
+      "pred": {
+        "biome": "highland",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "圣托里尼（希腊语：Σαντορίνη，希腊语发音：[sandoˈrini]）是在希腊大陆东南200公里的爱琴海上由一群火山组成的岛环，位于北纬 36.40° —东经 25.40°",
+      "pred": {
+        "biome": "meadow",
+        "extent": 4,
+        "water": "normal",
+        "feature": "volcano",
+        "flags": []
+      }
+    },
+    {
+      "wish": "圣托里尼岛环上最大的一个岛也叫圣托里尼岛，别名锡拉岛（Θήρα）",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "圣托里尼岛位于基克拉泽斯群岛的最南端，面积约73平方公里，人口约一万四千余人，多为希腊人",
+      "pred": {
+        "biome": "meadow",
+        "extent": 4,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "岛上建筑蓝白相间，衬以蔚蓝大海，美不胜收，是著名旅游胜地",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "3600多年前这里发生一次数千年来最猛烈的火山爆发，留下一个大火山口和数百米厚的火山灰，可能间接造成克里特岛的米诺斯文明消亡",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 1,
+        "water": "normal",
+        "feature": "volcano",
+        "flags": []
+      }
+    },
+    {
+      "wish": "广义上的青藏高原除了自身外还包括横断山和喜马拉雅山，西起帕米尔高原，东至横断山脉东部，南至喜马拉雅山脉南缘，北至昆仑山‒祁连山北侧",
+      "pred": {
+        "biome": "highland",
+        "extent": 4,
+        "water": "normal",
+        "feature": "peak",
+        "flags": []
+      }
+    },
+    {
+      "wish": "涵盖国境有中国西藏自治区、青海省全境、新疆维吾尔自治区、甘肃省、四川省、云南省部分，以及不丹、尼泊尔、拉达克、巴基斯坦、阿富汗、塔吉克斯坦、吉尔吉斯斯坦等地",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "2023年9月，中国开始实施《青藏高原生态保护法》，用以解决青藏高原地区生态退化等问题，但部分措施，如围栏、控制啮齿动物、增加草籽和施肥可能会进一步破坏该地区的生态环境和生物多样性",
+      "pred": {
+        "biome": "highland",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "乌鲁鲁（皮詹贾贾拉语：Uluṟu，也作乌卢鲁、乌鲁汝）或艾尔斯岩（英语：Ayers Rock）是一块位于澳大利亚中部的大型砂岩岩层，为该地区原住民阿南古人的圣地",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "乌鲁鲁位于北领地南部乌鲁鲁-卡塔丘塔国家公园内，西南距爱丽丝泉335公里，连接两地的公路长450公里",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "乌鲁鲁位于澳大利亚的近乎地理中央处的大型单体岩石（面积可能仅次于奥古斯特山）",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "由于形成乌鲁鲁的砂岩含有较多铁粉，氧化之后的铁粉呈现红色，使得乌卢鲁呈现红色外观",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "泰山，是中国五岳之首，古名岱山，又称岱宗、天孙，位于山东省中部，泰安市境内，矗立在鲁中群山间；主峰玉皇顶，海拔1532.7米",
+      "pred": {
+        "biome": "highland",
+        "extent": 1,
+        "water": "normal",
+        "feature": "peak",
+        "flags": []
+      }
+    },
+    {
+      "wish": "泰山是中国第一批国家级风景名胜区之一，1987年获联合国教科文组织公布为世界文化与自然双重遗产，且符合世界遗产10种评定标准中的7种，和澳洲的塔斯曼尼亚荒野并列为符合最多标准的世界遗产",
+      "pred": {
+        "biome": "highland",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "公元前1831年或公元前1652年泰山地区发生一场地震，又称泰山震，最早见于《今本竹书纪年》，目前被大多数学者公认为中国历史上最早被记录的地震",
+      "pred": {
+        "biome": "jungle",
+        "extent": 2,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "城堡位于施瓦本行政区内，隶属于施旺高市镇，坐落于霍恩施旺高之上；该村同时也是高天鹅堡的所在地",
+      "pred": {
+        "biome": "meadow",
+        "extent": 3,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "village",
+          "tower_castle"
+        ]
+      }
+    },
+    {
+      "wish": "城堡俯瞰珀拉特河峡谷，东邻阿尔卑湖及施万湖，并靠近莱希河注入的福尔根湖河口",
+      "pred": {
+        "biome": "badlands",
+        "extent": 3,
+        "water": "normal",
+        "feature": "lake",
+        "flags": [
+          "tower_castle"
+        ]
+      }
+    },
+    {
+      "wish": "这座城堡是巴伐利亚国王路德维希二世的行宫之一",
+      "pred": {
+        "biome": "meadow",
+        "extent": 3,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "tower_castle"
+        ]
+      }
+    },
+    {
+      "wish": "尽管当时的主要居所慕尼黑王宫规模宏大，路德维希二世仍希望摆脱慕尼黑的束缚，遂下令在阿尔派恩山北麓的偏远地区建造新天鹅堡，作为个人的避世住所，同时也是为了纪念他深深敬仰的作曲家理查德·瓦格纳",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "城堡于1869年开工，但始终未能完工",
+      "pred": {
+        "biome": "meadow",
+        "extent": 3,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "tower_castle"
+        ]
+      }
+    },
+    {
+      "wish": "在他去世七周后，城堡即向公众付费开放",
+      "pred": {
+        "biome": "meadow",
+        "extent": 3,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "tower_castle"
+        ]
+      }
+    },
+    {
+      "wish": "冰岛（冰岛语：Ísland，发音：[ˈistlant] ）是北欧的一个共和制岛国，位于北大西洋和北冰洋交汇处",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "冰岛国土面积为10.3万平方公里，人口为39万，尽管面积不大，却是欧洲人口密度最低的国家，也是世界范围内人口密度很小的国家之一",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "冰岛的首都是雷克雅未克，也是冰岛的最大城市，首都附近的西南地区人口占全国的三分之二，即24万人左右",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "冰岛地处大西洋中洋脊上，是一个多火山、地质活动频繁的国家",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 1,
+        "water": "normal",
+        "feature": "volcano",
+        "flags": []
+      }
+    },
+    {
+      "wish": "内陆主要是平原地貌，境内多分布沙质地、冷却的熔岩平原和冰川",
+      "pred": {
+        "biome": "glacier",
+        "extent": 1,
+        "water": "normal",
+        "feature": "volcano",
+        "flags": []
+      }
+    },
+    {
+      "wish": "冰岛虽然位于北极圈边缘，但有北大西洋暖流所以气温适中",
+      "pred": {
+        "biome": "snow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "根据《殖民之书》的记述，欧洲定居者的历史最早可追溯至公元874年，维京人殷格·亚纳逊一行人是冰岛最早的永久定居者，其他更早的定居者仅在冰岛过冬",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "其后的几个世纪，斯堪的纳维亚人在冰岛定居，他们也带来了盖尔人奴隶",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "1262至1814年冰岛成为了挪威的一部分，之后属丹麦挪威联合王国治下",
+      "pred": {
+        "biome": "meadow",
+        "extent": 4,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "1918年冰岛宣布独立并在1944年成立共和国",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "帕劳共和国（英语：Republic of Palau；帕劳语：Beluu er a Belau），通称帛琉或帕劳（Palau，旧称Belau或Pelew）是位于西太平洋的岛屿国家",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    }
+  ],
+  "unseen_samples": [
+    {
+      "wish": "海浪轻拍白沙，尽头有红白灯塔和停靠的渔船",
+      "pred": {
+        "biome": "beach",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "tower_castle",
+          "boat_harbor"
+        ]
+      }
+    },
+    {
+      "wish": "滚烫岩浆在漆黑玄武岩间流淌，山腹有神秘洞口",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 1,
+        "water": "normal",
+        "feature": "volcano",
+        "flags": [
+          "cave"
+        ]
+      }
+    },
+    {
+      "wish": "连绵不绝的冰雪巨山板块，山巅古堡俯瞰下方木屋村",
+      "pred": {
+        "biome": "snow",
+        "extent": 4,
+        "water": "normal",
+        "feature": "peak",
+        "flags": [
+          "village",
+          "tower_castle"
+        ]
+      }
+    },
+    {
+      "wish": "迷你小礁石上孤零零立着一座发光水晶尖塔",
+      "pred": {
+        "biome": "ocean",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "crystal_magic"
+        ]
+      }
+    },
+    {
+      "wish": "大片七彩湖泊被花海环绕，湖心跨着奇幻晶拱",
+      "pred": {
+        "biome": "meadow",
+        "extent": 3,
+        "water": "rainbow",
+        "feature": "lake",
+        "flags": [
+          "crystal_magic"
+        ]
+      }
+    },
+    {
+      "wish": "翠竹幽谷里石阶蜿蜒，朱红鸟居通向古老神庙",
+      "pred": {
+        "biome": "jungle",
+        "extent": 2,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "path",
+          "shrine_pagoda"
+        ]
+      }
+    },
+    {
+      "wish": "赤红丹霞绝壁间一道飞瀑直落翡翠深潭",
+      "pred": {
+        "biome": "badlands",
+        "extent": 1,
+        "water": "normal",
+        "feature": "pond",
+        "flags": [
+          "waterfall"
+        ]
+      }
+    },
+    {
+      "wish": "极地蓝冰裂谷间泛着星河微光，四周冰峰林立",
+      "pred": {
+        "biome": "glacier",
+        "extent": 2,
+        "water": "celestial",
+        "feature": "peak",
+        "flags": []
+      }
+    },
+    {
+      "wish": "雾锁沼泽的荧光巨菌林，浅潭边搁浅着破旧木船",
+      "pred": {
+        "biome": "swamp",
+        "extent": 2,
+        "water": "normal",
+        "feature": "pond",
+        "flags": [
+          "boat_harbor"
+        ]
+      }
+    },
+    {
+      "wish": "一望无际的金色沙海王国，绿洲湖畔立着古老石塔",
+      "pred": {
+        "biome": "desert",
+        "extent": 4,
+        "water": "normal",
+        "feature": "lake",
+        "flags": [
+          "tower_castle"
+        ]
+      }
+    },
+    {
+      "wish": "秋风吹过红枫银杏林，山顶飞檐宝塔安静矗立",
+      "pred": {
+        "biome": "forest",
+        "extent": 2,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "shrine_pagoda"
+        ]
+      }
+    },
+    {
+      "wish": "粉色玫瑰色温泉小湖藏在樱花草甸之中",
+      "pred": {
+        "biome": "meadow",
+        "extent": 2,
+        "water": "rose",
+        "feature": "lake",
+        "flags": []
+      }
+    },
+    {
+      "wish": "荒寒北境苔原上孤独的要塞哨所与风化乱石",
+      "pred": {
+        "biome": "tundra",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "tower_castle"
+        ]
+      }
+    },
+    {
+      "wish": "陡峭险峰与断崖云海，一条山路穿入山腰溶洞",
+      "pred": {
+        "biome": "highland",
+        "extent": 1,
+        "water": "normal",
+        "feature": "peak",
+        "flags": [
+          "cave",
+          "path"
+        ]
+      }
+    },
+    {
+      "wish": "冒着热气的金黄琥珀色火山口湖泊",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 3,
+        "water": "amber",
+        "feature": "crater",
+        "flags": []
+      }
+    },
+    {
+      "wish": "袖珍珊瑚浅滩，透明海水下满是彩礁",
+      "pred": {
+        "biome": "ocean",
+        "extent": 1,
+        "water": "crystal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "广袤田园大草原，风车群与农舍沿小径连成一片",
+      "pred": {
+        "biome": "meadow",
+        "extent": 4,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "path",
+          "village",
+          "tower_castle"
+        ]
+      }
+    },
+    {
+      "wish": "热带藤蔓雨林深处的瀑布洞穴与古老祭坛",
+      "pred": {
+        "biome": "jungle",
+        "extent": 2,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "waterfall",
+          "cave",
+          "shrine_pagoda"
+        ]
+      }
+    },
+    {
+      "wish": "雪原松林间的小村庄，石灯笼小路通向港湾码头",
+      "pred": {
+        "biome": "snow",
+        "extent": 2,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "path",
+          "village",
+          "boat_harbor"
+        ]
+      }
+    },
+    {
+      "wish": "迷你浪漫粉海湾沙滩，仅容一叶小舟停泊",
+      "pred": {
+        "biome": "beach",
+        "extent": 1,
+        "water": "rose",
+        "feature": "none",
+        "flags": [
+          "boat_harbor"
+        ]
+      }
+    },
+    {
+      "wish": "想要一个大大的樱花森林，里面有小池塘和木头房子",
+      "pred": {
+        "biome": "forest",
+        "extent": 2,
+        "water": "normal",
+        "feature": "pond",
+        "flags": [
+          "village"
+        ]
+      }
+    },
+    {
+      "wish": "小小的一块黑岩火山礁，冒着暗红熔岩",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 1,
+        "water": "normal",
+        "feature": "volcano",
+        "flags": []
+      }
+    },
+    {
+      "wish": "辽阔无边的红岩大峡谷板块，中间有蜿蜒步道和飞瀑",
+      "pred": {
+        "biome": "badlands",
+        "extent": 4,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "waterfall",
+          "path"
+        ]
+      }
+    },
+    {
+      "wish": "静谧的芦苇沼泽湿地，木栈道穿过迷雾菌林",
+      "pred": {
+        "biome": "swamp",
+        "extent": 2,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "path"
+        ]
+      }
+    },
+    {
+      "wish": "极寒万年蓝冰原，矗立着璀璨的水晶魔力塔",
+      "pred": {
+        "biome": "glacier",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "crystal_magic"
+        ]
+      }
+    },
+    {
+      "wish": "金色连绵沙丘间藏着一座翡翠色大湖",
+      "pred": {
+        "biome": "desert",
+        "extent": 4,
+        "water": "emerald",
+        "feature": "lake",
+        "flags": []
+      }
+    },
+    {
+      "wish": "一座高耸的裂风悬崖山岭，顶上建着古老石堡",
+      "pred": {
+        "biome": "highland",
+        "extent": 1,
+        "water": "normal",
+        "feature": "peak",
+        "flags": [
+          "tower_castle"
+        ]
+      }
+    },
+    {
+      "wish": "清澈玻璃海环绕的迷你椰林白沙滩",
+      "pred": {
+        "biome": "beach",
+        "extent": 1,
+        "water": "crystal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "宽阔的星河蓝水天池，四周是皑皑雪山主峰",
+      "pred": {
+        "biome": "snow",
+        "extent": 3,
+        "water": "celestial",
+        "feature": "peak",
+        "flags": []
+      }
+    },
+    {
+      "wish": "古老苍凉的北境冻土苔原，一条荒凉小径通向远方",
+      "pred": {
+        "biome": "tundra",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "path"
+        ]
+      }
+    },
+    {
+      "wish": "大片热带翠竹山谷，悬崖瀑布旁藏着神秘山洞",
+      "pred": {
+        "biome": "jungle",
+        "extent": 3,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "waterfall",
+          "cave"
+        ]
+      }
+    },
+    {
+      "wish": "一望无际的碧礁珊瑚群岛海域，点缀着零星帆船",
+      "pred": {
+        "biome": "ocean",
+        "extent": 4,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "boat_harbor"
+        ]
+      }
+    },
+    {
+      "wish": "温暖的琥珀色温泉池塘躲在红叶枫林深处",
+      "pred": {
+        "biome": "forest",
+        "extent": 2,
+        "water": "amber",
+        "feature": "pond",
+        "flags": []
+      }
+    },
+    {
+      "wish": "袖珍青草花海坡，只立着一座田园风车",
+      "pred": {
+        "biome": "meadow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "tower_castle"
+        ]
+      }
+    },
+    {
+      "wish": "巨大环形火山陨坑岛，底部闪着七彩虹光水面",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 1,
+        "water": "rainbow",
+        "feature": "crater",
+        "flags": []
+      }
+    },
+    {
+      "wish": "宏大的滨海度假海湾，渔村木屋与港湾帆船相连",
+      "pred": {
+        "biome": "beach",
+        "extent": 2,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "village",
+          "boat_harbor"
+        ]
+      }
+    },
+    {
+      "wish": "冰霜覆盖的北方雪乡，朱红神社鸟居沿山阶排开",
+      "pred": {
+        "biome": "snow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "path",
+          "shrine_pagoda"
+        ]
+      }
+    },
+    {
+      "wish": "幽暗泥沼泽地，发着微光的水晶簇环绕小水潭",
+      "pred": {
+        "biome": "swamp",
+        "extent": 2,
+        "water": "normal",
+        "feature": "pond",
+        "flags": [
+          "crystal_magic"
+        ]
+      }
+    },
+    {
+      "wish": "磅礴辽阔的高原山脉王国，群峰间瀑布奔流、溶洞密布",
+      "pred": {
+        "biome": "highland",
+        "extent": 4,
+        "water": "normal",
+        "feature": "peak",
+        "flags": [
+          "waterfall",
+          "cave"
+        ]
+      }
+    },
+    {
+      "wish": "赤色丹霞红岩台地，山巅一座东方飞檐凉亭",
+      "pred": {
+        "biome": "badlands",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "shrine_pagoda"
+        ]
+      }
+    },
+    {
+      "wish": "浪漫粉色水面拍打着月牙形白沙海岸",
+      "pred": {
+        "biome": "beach",
+        "extent": 1,
+        "water": "rose",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "横跨数格的原始丛林秘境，古寺宝塔隐在竹海深处",
+      "pred": {
+        "biome": "jungle",
+        "extent": 4,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "shrine_pagoda"
+        ]
+      }
+    },
+    {
+      "wish": "迷你冻土石丘，寒风中立着一座孤单灯塔",
+      "pred": {
+        "biome": "tundra",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "tower_castle"
+        ]
+      }
+    },
+    {
+      "wish": "清澈见底的透明珊瑚浅海，水底闪耀着宝石晶柱",
+      "pred": {
+        "biome": "ocean",
+        "extent": 1,
+        "water": "crystal",
+        "feature": "none",
+        "flags": [
+          "crystal_magic"
+        ]
+      }
+    },
+    {
+      "wish": "金黄炽热的沙漠绿洲小村庄，旁边有琥珀色小池塘",
+      "pred": {
+        "biome": "desert",
+        "extent": 2,
+        "water": "amber",
+        "feature": "pond",
+        "flags": [
+          "village"
+        ]
+      }
+    },
+    {
+      "wish": "大片裂冰极地冰川，星辉水面映照着高耸冰峰",
+      "pred": {
+        "biome": "glacier",
+        "extent": 1,
+        "water": "celestial",
+        "feature": "peak",
+        "flags": []
+      }
+    },
+    {
+      "wish": "安静的松林树海，一条石阶小路通向林间农舍",
+      "pred": {
+        "biome": "forest",
+        "extent": 2,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "path",
+          "village"
+        ]
+      }
+    },
+    {
+      "wish": "广袤无垠的七彩花海大草原，彩虹大湖横卧中央",
+      "pred": {
+        "biome": "meadow",
+        "extent": 4,
+        "water": "rainbow",
+        "feature": "lake",
+        "flags": []
+      }
+    },
+    {
+      "wish": "小巧的翡翠绿潭隐藏在险峻岩石悬崖脚下",
+      "pred": {
+        "biome": "highland",
+        "extent": 1,
+        "water": "emerald",
+        "feature": "pond",
+        "flags": []
+      }
+    },
+    {
+      "wish": "大型复合火山岛，黑曜石峭壁下停着探险帆船与岩浆洞窟",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 3,
+        "water": "normal",
+        "feature": "volcano",
+        "flags": [
+          "cave",
+          "boat_harbor"
+        ]
+      }
+    }
+  ],
+  "zero_shot_samples": [
+    {
+      "wish": "像九寨沟一样的五彩池水，四周是森林和飞瀑",
+      "pred": {
+        "biome": "forest",
+        "extent": 2,
+        "water": "rainbow",
+        "feature": "lake",
+        "flags": [
+          "waterfall"
+        ]
+      }
+    },
+    {
+      "wish": "富士山脚下的冬日雪乡与朱红神社鸟居",
+      "pred": {
+        "biome": "snow",
+        "extent": 1,
+        "water": "normal",
+        "feature": "peak",
+        "flags": [
+          "village",
+          "shrine_pagoda"
+        ]
+      }
+    },
+    {
+      "wish": "撒哈拉大沙漠深处一望无际的沙丘与碧绿绿洲湖",
+      "pred": {
+        "biome": "desert",
+        "extent": 4,
+        "water": "normal",
+        "feature": "lake",
+        "flags": []
+      }
+    },
+    {
+      "wish": "挪威峡湾般的陡峭绝壁悬崖与奔流瀑布",
+      "pred": {
+        "biome": "highland",
+        "extent": 2,
+        "water": "normal",
+        "feature": "peak",
+        "flags": [
+          "waterfall"
+        ]
+      }
+    },
+    {
+      "wish": "马尔代夫一样的迷你透明玻璃海环礁白沙滩",
+      "pred": {
+        "biome": "beach",
+        "extent": 1,
+        "water": "crystal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "亚马逊原始热带丛林深处隐藏着古老神庙遗迹",
+      "pred": {
+        "biome": "jungle",
+        "extent": 2,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "shrine_pagoda"
+        ]
+      }
+    },
+    {
+      "wish": "张家界那种云海缭绕的险峻孤峰与神秘山洞",
+      "pred": {
+        "biome": "highland",
+        "extent": 1,
+        "water": "normal",
+        "feature": "peak",
+        "flags": [
+          "cave"
+        ]
+      }
+    },
+    {
+      "wish": "北欧童话里的雪山古堡与松林小村庄",
+      "pred": {
+        "biome": "snow",
+        "extent": 2,
+        "water": "normal",
+        "feature": "none",
+        "flags": [
+          "village",
+          "tower_castle"
+        ]
+      }
+    },
+    {
+      "wish": "大堡礁般的碧蓝浅海珊瑚世界，适合潜水",
+      "pred": {
+        "biome": "ocean",
+        "extent": 1,
+        "water": "normal",
+        "feature": "none",
+        "flags": []
+      }
+    },
+    {
+      "wish": "冰岛火山黑岩焦土与冒着热气的琥珀色温泉池",
+      "pred": {
+        "biome": "volcanic",
+        "extent": 2,
+        "water": "amber",
+        "feature": "pond",
+        "flags": []
+      }
+    }
+  ]
+}

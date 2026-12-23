@@ -696,13 +696,12 @@ function addPart(base, glow, part, rnd, detail = 1) {
       base.addFrustum(ox, oy + h * 0.88, oz, 0.56, oy + h, 0.06, 6, stone, stone);
       break;
     }
-    case 'pagoda':
-    case 'castle': {
+    case 'pagoda': {
       const r = Number(part.r ?? 2.4);
       const h = Number(part.h ?? 7.2);
-      const wall = parseColor(part.color, type === 'pagoda' ? [0.92, 0.88, 0.80] : [0.80, 0.79, 0.76]);
-      const roof = parseColor(part.color2, type === 'pagoda' ? [0.76, 0.24, 0.20] : [0.28, 0.44, 0.68]);
-      const tiers = type === 'pagoda' ? 3 : 2;
+      const wall = parseColor(part.color, [0.92, 0.88, 0.80]);
+      const roof = parseColor(part.color2, [0.76, 0.24, 0.20]);
+      const tiers = 3;
       for (let i = 0; i < tiers; i++) {
         const y0 = oy + (i / tiers) * h * 0.78;
         const th = (h * 0.78) / tiers;
@@ -710,14 +709,72 @@ function addPart(base, glow, part, rnd, detail = 1) {
         base.addBox(ox, y0 + th * 0.48, oz, tr * 1.45, th * 0.92, tr * 1.45, wall);
         base.addFrustum(ox, y0 + th * 0.88, oz, tr * 1.4, y0 + th * 1.24, tr * 0.55, 4, roof, roof);
       }
-      if (type === 'castle') {
-        for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-          base.addFrustum(ox + sx * r * 0.9, oy, oz + sz * r * 0.9, r * 0.34, oy + h * 0.84, r * 0.3, 8, wall, wall);
-          base.addFrustum(ox + sx * r * 0.9, oy + h * 0.84, oz + sz * r * 0.9, r * 0.42, oy + h * 1.12, 0.05, 8, roof, roof);
-        }
-      } else {
-        base.addFrustum(ox, oy + h * 0.88, oz, 0.14, oy + h * 1.15, 0.03, 6, parseColor('#d8b454'), parseColor('#f6dc84'));
+      base.addFrustum(ox, oy + h * 0.88, oz, 0.14, oy + h * 1.15, 0.03, 6, parseColor('#d8b454'), parseColor('#f6dc84'));
+      break;
+    }
+    case 'castle': {
+      const r = Number(part.r ?? 3.4);
+      const h = Number(part.h ?? 9.6);
+      const isRainbow = !!part.rainbow;
+      const wall = parseColor(isRainbow ? '#fff8f2' : part.color, [0.80, 0.79, 0.76]);
+      const trim = parseColor(isRainbow ? '#f2e6ff' : '#b8b5ad');
+      const plinth = parseColor(isRainbow ? '#e6dff0' : '#8e918d');
+      const door = parseColor(isRainbow ? '#8f55d6' : '#5c3a24');
+      const gold = parseColor('#ffd966');
+      const turretRoofs = isRainbow
+        ? [parseColor('#ff6b8b'), parseColor('#ffa94d'), parseColor('#4fd9a8'), parseColor('#58b8ff')]
+        : Array(4).fill(parseColor(part.color2, [0.28, 0.44, 0.68]));
+      const mainRoof = isRainbow ? parseColor('#a87cff') : parseColor(part.color2, [0.28, 0.44, 0.68]);
+      const gateRoof = isRainbow ? parseColor('#ffd84d') : mainRoof;
+      const winCol = parseColor('#fff2a6');
+      const bandCols = ['#ff6b8b', '#ffa94d', '#ffe066', '#58e0a8', '#5cc8ff', '#a87cff'];
+
+      // Plinth + front entry steps
+      base.addBox(ox, oy + 0.26, oz, r * 2.55, 0.52, r * 2.55, plinth);
+      base.addBox(ox, oy + 0.14, oz + r * 1.45, r * 0.9, 0.28, 0.9, plinth);
+      // Curtain walls + battlements
+      const wallY = oy + 0.5;
+      const wallH = h * 0.36;
+      const cw = r * 2.05;
+      base.addBox(ox, wallY + wallH * 0.5, oz, cw, wallH, cw, wall);
+      base.addBox(ox, wallY + wallH, oz, cw + 0.16, 0.22, cw + 0.16, trim);
+      for (let i = 0; i < 5; i++) {
+        const u = ((i + 0.5) / 5 - 0.5) * (cw - 0.7);
+        const mc = isRainbow ? parseColor(bandCols[i % bandCols.length]) : wall;
+        base.addBox(ox + u, wallY + wallH + 0.28, oz + cw * 0.48, 0.46, 0.48, 0.36, mc);
+        base.addBox(ox + u, wallY + wallH + 0.28, oz - cw * 0.48, 0.46, 0.48, 0.36, mc);
+        base.addBox(ox + cw * 0.48, wallY + wallH + 0.28, oz + u, 0.36, 0.48, 0.46, mc);
+        base.addBox(ox - cw * 0.48, wallY + wallH + 0.28, oz + u, 0.36, 0.48, 0.46, mc);
       }
+      // Front gatehouse + portal
+      const ghZ = oz + cw * 0.52;
+      base.addBox(ox, wallY + wallH * 0.64, ghZ, r * 0.96, wallH * 1.28, 0.72, wall);
+      base.addBox(ox, wallY + wallH * 0.34, ghZ + 0.3, r * 0.52, wallH * 0.68, 0.2, door);
+      base.addFrustum(ox, wallY + wallH * 1.26, ghZ, r * 0.42, wallY + wallH * 1.26 + h * 0.22, 0.05, 6, gateRoof, gateRoof);
+      // Central keep + glowing windows + tall spire + flag
+      const keepY = wallY + wallH * 0.72;
+      const keepW = r * 1.18;
+      const keepH = h * 0.44;
+      const keepZ = oz - r * 0.12;
+      base.addBox(ox, keepY + keepH * 0.5, keepZ, keepW, keepH, keepW, wall);
+      glow.addBox(ox - keepW * 0.24, keepY + keepH * 0.5, keepZ + keepW * 0.5 + 0.04, 0.4, 0.85, 0.1, winCol);
+      glow.addBox(ox + keepW * 0.24, keepY + keepH * 0.5, keepZ + keepW * 0.5 + 0.04, 0.4, 0.85, 0.1, winCol);
+      const spireY = keepY + keepH;
+      base.addFrustum(ox, spireY, keepZ, r * 0.56, spireY + h * 0.15, r * 0.52, 10, wall, wall);
+      base.addFrustum(ox, spireY + h * 0.15, keepZ, r * 0.72, spireY + h * 0.48, 0.04, 10, mainRoof, mainRoof);
+      base.addFrustum(ox, spireY + h * 0.46, keepZ, 0.05, spireY + h * 0.46 + 1.0, 0.03, 6, gold, gold);
+      // 4 corner turrets
+      const corners = [[-1, 1], [1, 1], [-1, -1], [1, -1]];
+      corners.forEach(([sx, sz], idx) => {
+        const tx = ox + sx * r * 1.04;
+        const tz = oz + sz * r * 1.04;
+        const th = h * (sz > 0 ? 0.58 : 0.64);
+        const tr = r * 0.36;
+        const tRoof = turretRoofs[idx];
+        base.addFrustum(tx, wallY, tz, tr * 1.04, wallY + th, tr * 0.96, 10, wall, wall);
+        base.addFrustum(tx, wallY + th - 0.15, tz, tr * 1.2, wallY + th + 0.16, tr * 1.24, 10, trim, trim);
+        base.addFrustum(tx, wallY + th + 0.14, tz, tr * 1.4, wallY + th + 0.14 + h * 0.26, 0.04, 10, tRoof, tRoof);
+      });
       break;
     }
     case 'ship':

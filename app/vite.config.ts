@@ -15,12 +15,11 @@ export default defineConfig({
     __BUILD_STAMP__: JSON.stringify(BUILD_STAMP),
   },
   server: {
-    host: '0.0.0.0',
+    host: '127.0.0.1',
     port: Number(env.PORT || 3000),
-    strictPort: true,
+    strictPort: false,
     allowedHosts: true,
-    // the game's own local server: AI provider settings, region jobs and the GLB
-    // files Blender builds at runtime (see server/index.mjs)
+    // used only if Vite is launched standalone outside server/index.mjs --dev
     proxy: {
       '/api': { target: `http://127.0.0.1:${env.API_PORT || 8787}`, changeOrigin: false },
       '/generated': { target: `http://127.0.0.1:${env.API_PORT || 8787}`, changeOrigin: false },

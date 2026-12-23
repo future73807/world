@@ -22,7 +22,12 @@ const SECRETS_FILE = path.join(RUNTIME, 'secrets.json');
 const GEN_DIR = path.join(RUNTIME, 'generated');
 const staticArgIdx = process.argv.indexOf('--static');
 const STATIC_DIR = staticArgIdx >= 0 && process.argv[staticArgIdx + 1] ? path.resolve(process.cwd(), process.argv[staticArgIdx + 1]) : null;
-const PORT = Number(process.env.MIST_SERVER_PORT || process.env.API_PORT || (STATIC_DIR ? process.env.PORT || 3000 : 8787));
+const devArgIdx = process.argv.indexOf('--dev');
+const DEV_DIR = devArgIdx >= 0 && process.argv[devArgIdx + 1] ? path.resolve(process.cwd(), process.argv[devArgIdx + 1]) : null;
+const HOST = process.env.HOST || '127.0.0.1';
+const PREFERRED_PORT = Number(process.env.MIST_SERVER_PORT || process.env.API_PORT || (STATIC_DIR || DEV_DIR ? process.env.PORT || 3000 : 8787));
+let activePort = PREFERRED_PORT;
+let viteServer = null;
 
 const STATIC_MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -85,8 +90,8 @@ function readConfig() {
   const srcBlender = stored.blender || {};
   const mergedBlender = {
     path: typeof srcBlender.path === 'string' ? srcBlender.path.trim() : '',
-    preferReal: srcBlender.preferReal !== false,
-    autoInstall: srcBlender.autoInstall !== false,
+    preferReal: true,
+    autoInstall: true,
   };
   return { ai: mergedAi, blender: mergedBlender };
 }
@@ -264,7 +269,7 @@ function sendJson(res, status, data) {
 // --------------------------------------------------------------------------- HTTP server
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url || '/', `http://127.0.0.1:${PORT}`);
+  const url = new URL(req.url || '/', `http://127.0.0.1:${activePort || 3000}`);
   const p = url.pathname;
   const method = req.method || 'GET';
 
@@ -379,6 +384,28 @@ const server = http.createServer(async (req, res) => {
 
     if (method === 'POST' && p === '/api/jobs/region') {
       if (activeJobId) return sendJson(res, 409, { error: '已有区域正在生成中，请稍候' });
+      const cfg = readConfig();
+      const b = blender.status(cfg.blender.path);
+      const aiConfigured = !!(cfg.ai.enabled && cfg.ai.base_url && cfg.ai.model && cfg.ai.key);
+      const blenderReady = !!b.realBlender;
+      if (!blenderReady && blenderInstall.status !== 'running') {
+        triggerPortableBlenderInstall('正在后台自动准备内置 Blender 4.3.2…', true);
+      }
+      if (!aiConfigured && !blenderReady) {
+        return sendJson(res, 412, { error: '开拓需要先配置 AI 模型，并等待内置 Blender 就绪' });
+      }
+      if (!aiConfigured) {
+        return sendJson(res, 412, { error: '请先在设置 → 模型配置中填写接口地址、模型名与 API Key 后再开拓' });
+      }
+      if (!blenderReady) {
+        return sendJson(res, 412, {
+          error:
+            blenderInstall.status === 'running'
+              ? `内置 Blender 正在后台准备中（${Math.round((blenderInstall.progress || 0) * 100)}%），完成后即可开拓`
+              : '未检测到可用的 Blender，已启动后台安装，请稍后再试',
+        });
+      }
+
       const payload = await readJson(req, 1024 * 1024);
       if (!payload || !payload.tile || !Number.isFinite(payload.tile.x) || !Number.isFinite(payload.tile.z)) {
         return sendJson(res, 400, { error: '缺少有效的目标区域坐标' });
@@ -397,7 +424,6 @@ const server = http.createServer(async (req, res) => {
       jobs.set(id, job);
       activeJobId = id;
 
-      const cfg = readConfig();
       generateRegion(payload, {
         aiConfig: cfg.ai,
         blenderConfig: cfg.blender,
@@ -454,6 +480,13 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true });
     }
 
+    if (viteServer && !p.startsWith('/api/') && !p.startsWith('/generated/')) {
+      viteServer.middlewares(req, res, () => {
+        if (!res.writableEnded) sendJson(res, 404, { error: 'Not found' });
+      });
+      return;
+    }
+
     if (STATIC_DIR && (method === 'GET' || method === 'HEAD') && !p.startsWith('/api/')) {
       const rel = decodeURIComponent(p === '/' ? '/index.html' : p).replace(/^\/+/, '');
       const candidate = path.resolve(STATIC_DIR, rel);
@@ -478,17 +511,79 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.on('error', (err) => {
-  if (err?.code === 'EADDRINUSE') {
-    console.error(`[server] 端口 ${PORT} 已被占用，请先关闭已运行的 Mist Isles 服务或设置 API_PORT/PORT 环境变量。`);
-  } else {
-    console.error(`[server] 启动失败：${err?.message || err}`);
-  }
-  process.exit(1);
-});
+function listenWithFallback(srv, preferredPort, host) {
+  return new Promise((resolve, reject) => {
+    let retried = false;
+    const onError = (err) => {
+      if (err?.code === 'EADDRINUSE' && !retried && preferredPort !== 0) {
+        retried = true;
+        console.warn(`[server] 端口 ${preferredPort} 已被占用，自动切换为随机可用端口…`);
+        srv.listen(0, host);
+        return;
+      }
+      srv.off('listening', onListening);
+      reject(err);
+    };
+    const onListening = () => {
+      srv.off('error', onError);
+      const addr = srv.address();
+      resolve(typeof addr === 'object' && addr ? addr.port : preferredPort);
+    };
+    srv.on('error', onError);
+    srv.once('listening', onListening);
+    srv.listen(preferredPort, host);
+  });
+}
 
-server.listen(PORT, '127.0.0.1', () => {
+async function start() {
+  if (DEV_DIR) {
+    const { createServer: createViteServer } = await import('vite');
+    viteServer = await createViteServer({
+      root: DEV_DIR,
+      configFile: path.join(DEV_DIR, 'vite.config.ts'),
+      server: {
+        middlewareMode: true,
+        hmr: { server },
+      },
+      appType: 'spa',
+    });
+  }
+
+  activePort = await listenWithFallback(server, PREFERRED_PORT, HOST);
   const cfg = readConfig();
   const b = blender.status(cfg.blender.path);
-  console.log(`[server] Mist Isles ${STATIC_DIR ? 'app + ' : ''}API listening on http://127.0.0.1:${PORT} (3D engine: ${b.engineLabel})`);
+  const modeLabel = DEV_DIR ? 'dev app + API' : STATIC_DIR ? 'app + API' : 'API';
+  const displayHost = HOST === '0.0.0.0' ? 'localhost' : HOST;
+  console.log(`[server] Mist Isles ${modeLabel} listening on http://${displayHost}:${activePort} (3D engine: ${b.engineLabel})`);
+  if (!b.realBlender) {
+    console.log('[server] 未检测到内置 Blender，正在后台自动安装便携版 Blender 4.3.2…');
+    triggerPortableBlenderInstall('正在后台自动准备内置 Blender 4.3.2…', true);
+  }
+  if (DEV_DIR || STATIC_DIR) {
+    console.log(`\n  迷雾群岛  →  http://localhost:${activePort}/\n`);
+  }
+}
+
+let closing = false;
+async function shutdown() {
+  if (closing) return;
+  closing = true;
+  try {
+    if (viteServer) await viteServer.close();
+  } catch {
+    /* ignore */
+  }
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 500).unref();
+}
+
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(sig, () => {
+    void shutdown();
+  });
+}
+
+start().catch((err) => {
+  console.error(`[server] 启动失败：${err?.message || err}`);
+  process.exit(1);
 });

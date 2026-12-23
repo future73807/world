@@ -440,10 +440,10 @@ export const SPECIES: SpeciesRule[] = [
   S('cc0_flower_b', 55, (w) => (w.meadow * 0.9 + w.forest * 0.3) * arid(w) * frost(w), { minH: 1.1, maxSlope: 0.4, spacing: 1.4 }),
   S('cc0_flower_a', 55, (w) => (w.meadow * 0.8 + w.forest * 0.3) * arid(w) * frost(w), { minH: 1.1, maxSlope: 0.4, spacing: 1.4 }),
 
-  // — stones turn up everywhere; slabs like dry ground
-  S('cc0_mossrock_a', 7, () => 0.8, { minH: 0.8, maxSlope: 0.95, spacing: 3 }),
-  S('cc0_boulder_d', 4, (w) => 0.6 + w.snow * 0.8 + w.volcanic * 0.6, { minH: 0.6, maxSlope: 0.95, spacing: 3 }),
-  S('cc0_boulder_a', 12, () => 0.9, { minH: 0.5, maxSlope: 0.95, spacing: 1.5 }),
+  // — stones turn up on highlands, forests & rocky shores (kept light on soft starter meadows)
+  S('cc0_mossrock_a', 6, (w) => 0.18 + w.forest * 0.7 + w.highland * 0.75 + w.swamp * 0.45, { minH: 0.8, maxSlope: 0.95, spacing: 3.6 }),
+  S('cc0_boulder_d', 4, (w) => 0.25 + w.snow * 0.8 + w.volcanic * 0.6 + w.highland * 0.5, { minH: 0.6, maxSlope: 0.95, spacing: 3.8 }),
+  S('cc0_boulder_a', 7, (w) => 0.22 + w.highland * 0.8 + w.forest * 0.45 + w.volcanic * 0.65, { minH: 0.5, maxSlope: 0.95, spacing: 3.2 }),
   S('cc0_painted_rock', 3, (w) => 0.15 + w.desert * 0.85, { minH: 0.8, maxSlope: 0.9, spacing: 4 }),
 
   // — the cold: pines take over from broadleaf trees, then only snow and ice remain
@@ -500,7 +500,6 @@ export const SPECIES: SpeciesRule[] = [
   S('cc0_boulder_e', 10, () => 0.85, { minH: -9.5, maxH: -1.2, maxSlope: 0.9, spacing: 3.4 }),
   S('cc0_crystal_a', 8, () => 0.8, { minH: -9.5, maxH: -2.8, maxSlope: 0.75, spacing: 4.5 }),
   S('cc0_crystal_f', 8, () => 0.75, { minH: -9.5, maxH: -3.2, maxSlope: 0.75, spacing: 4.5 }),
-  S('cc0_rock_arch', 1, () => 0.7, { minH: -8.5, maxH: -2.2, maxSlope: 0.4, spacing: 14, landmark: true }),
 
   // — wildlife. Naturally lively encounters across every biome: grazing, running, and napping.
   //   The niche weight is what confines each species to its biome.
@@ -576,8 +575,8 @@ export const SPECIES: SpeciesRule[] = [
 
 /** One landmark at most per tile, whichever is most at home there. */
 export const LANDMARKS: SpeciesRule[] = [
-  S('cc0_ancient', 1, (w) => w.forest, { minH: 2.2, maxSlope: 0.25, spacing: 10, landmark: true }),
-  S('cc0_rock_arch', 1, (w) => w.meadow, { minH: 1.8, maxSlope: 0.22, spacing: 9, landmark: true }),
+  S('cc0_ancient', 1, (w) => w.forest, { minH: 2.2, maxSlope: 0.25, spacing: 11, landmark: true }),
+  S('cc0_cherry', 1, (w) => w.meadow, { minH: 1.8, maxSlope: 0.22, spacing: 10, landmark: true }),
   S('cc0_crystal_e', 1, (w) => w.snow, { minH: 2.0, maxSlope: 0.25, spacing: 9, landmark: true }),
   S('landmark_obelisk', 1, (w) => w.desert, { minH: 1.8, maxSlope: 0.25, spacing: 9, landmark: true }),
   S('cc0_giant_mushroom_a', 1, (w) => w.swamp, { minH: 0.6, maxSlope: 0.22, spacing: 10, landmark: true }),

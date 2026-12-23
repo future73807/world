@@ -329,27 +329,136 @@ def build_part_bmesh(part: dict, bm_acc: bmesh.types.BMesh):
         emit(bm_box(w * 1.16, 0.42, 0.34, c1, bevel=0.06), Matrix.Translation((0, 0, h * 0.90)))
         emit(bm_box(w * 1.24, 0.54, 0.20, c2, bevel=0.05), Matrix.Translation((0, 0, h * 0.98)))
 
-    elif ptype in ("pagoda", "castle"):
+    elif ptype == "pagoda":
         r = float(part.get("r", 2.6))
         h = float(part.get("h", 8.4))
-        tiers = 3 if ptype == "pagoda" else 2
-        if ptype == "pagoda":
-            cur_z = 0.0
-            for t in range(tiers):
-                s = 1.0 - t * 0.20
-                th = (h * 0.78) / tiers
-                emit(bm_box(r * 1.45 * s, r * 1.45 * s, th * 0.72, c1, bevel=0.05), Matrix.Translation((0, 0, cur_z)))
-                emit(bm_cyl(r * 1.38 * s, r * 0.35 * s, th * 0.45, 4, c2, bevel=0.03), Matrix.Translation((0, 0, cur_z + th * 0.68)) @ Euler((0, 0, math.pi / 4)).to_matrix().to_4x4())
-                cur_z += th * 0.96
-            emit(bm_cyl(0.14, 0.03, h * 0.24, 8, parse_color("#e6c465"), bevel=0.0), Matrix.Translation((0, 0, cur_z)))
+        tiers = 3
+        cur_z = 0.0
+        for t in range(tiers):
+            s = 1.0 - t * 0.20
+            th = (h * 0.78) / tiers
+            emit(bm_box(r * 1.45 * s, r * 1.45 * s, th * 0.72, c1, bevel=0.05), Matrix.Translation((0, 0, cur_z)))
+            emit(bm_cyl(r * 1.38 * s, r * 0.35 * s, th * 0.45, 4, c2, bevel=0.03), Matrix.Translation((0, 0, cur_z + th * 0.68)) @ Euler((0, 0, math.pi / 4)).to_matrix().to_4x4())
+            cur_z += th * 0.96
+        emit(bm_cyl(0.14, 0.03, h * 0.24, 8, parse_color("#e6c465"), bevel=0.0), Matrix.Translation((0, 0, cur_z)))
+
+    elif ptype == "castle":
+        r = float(part.get("r", 3.4))
+        h = float(part.get("h", 9.6))
+        is_rainbow = bool(part.get("rainbow", False))
+        wall_col = parse_color("#fff8f2") if is_rainbow else c1
+        trim_col = parse_color("#f2e6ff") if is_rainbow else parse_color("#b8b5ad")
+        plinth_col = parse_color("#e6dff0") if is_rainbow else parse_color("#8e918d")
+        gold_col = parse_color("#ffd966")
+        door_col = parse_color("#8f55d6") if is_rainbow else parse_color("#5c3a24")
+        win_cols = [parse_color("#fff2a6"), parse_color("#ff9ec7"), parse_color("#7ee8ff")] if is_rainbow else [parse_color("#ffe79b")]
+        turret_roofs = (
+            [parse_color("#ff6b8b"), parse_color("#ffa94d"), parse_color("#4fd9a8"), parse_color("#58b8ff")]
+            if is_rainbow else [c2, c2, c2, c2]
+        )
+        main_roof = parse_color("#a87cff") if is_rainbow else c2
+        gate_roof = parse_color("#ffd84d") if is_rainbow else c2
+        band_cols = ["#ff6b8b", "#ffa94d", "#ffe066", "#58e0a8", "#5cc8ff", "#a87cff"]
+
+        # 1. Stepped foundation terrace + grand front entry steps (-Y is front in Blender -> +Z in glTF)
+        emit(bm_box(r * 2.55, r * 2.55, 0.55, plinth_col, bevel=0.08))
+        emit(bm_box(r * 0.92, 0.95, 0.28, plinth_col, bevel=0.04), Matrix.Translation((0, -r * 1.48, 0.0)))
+        emit(bm_box(r * 0.78, 0.55, 0.52, plinth_col, bevel=0.04), Matrix.Translation((0, -r * 1.28, 0.0)))
+
+        # 2. Outer curtain walls + colorful rainbow cornice trim + battlements (merlons)
+        wall_z = 0.52
+        wall_h = h * 0.36
+        cw = r * 2.05
+        emit(bm_box(cw, cw, wall_h, wall_col, bevel=0.07), Matrix.Translation((0, 0, wall_z)))
+        emit(bm_box(cw + 0.16, cw + 0.16, 0.24, trim_col, bevel=0.04), Matrix.Translation((0, 0, wall_z + wall_h - 0.12)))
+        parapet_z = wall_z + wall_h + 0.08
+        merlon_n = 5
+        for side_i in range(4):
+            for mi in range(merlon_n):
+                u = ((mi + 0.5) / merlon_n - 0.5) * (cw - 0.7)
+                mcol = parse_color(band_cols[(mi + side_i) % len(band_cols)]) if is_rainbow else wall_col
+                if side_i == 0:
+                    pos = (u, -cw * 0.48, parapet_z)
+                elif side_i == 1:
+                    pos = (u, cw * 0.48, parapet_z)
+                elif side_i == 2:
+                    pos = (-cw * 0.48, u, parapet_z)
+                else:
+                    pos = (cw * 0.48, u, parapet_z)
+                emit(bm_box(0.46, 0.38, 0.52, mcol, bevel=0.04), Matrix.Translation(pos))
+
+        # 3. Grand front gatehouse: twin pilasters + arched doorway + decorative golden/rainbow crown
+        gh_y = -cw * 0.52
+        emit(bm_box(r * 0.96, 0.72, wall_h * 1.28, wall_col, bevel=0.06), Matrix.Translation((0, gh_y, wall_z)))
+        emit(bm_box(r * 0.52, 0.22, wall_h * 0.68, door_col, bevel=0.04), Matrix.Translation((0, gh_y - 0.30, wall_z + 0.02)))
+        emit(bm_cyl(r * 0.26, r * 0.26, 0.22, 12, door_col, bevel=0.0), Matrix.Translation((0, gh_y - 0.30, wall_z + wall_h * 0.68)) @ Euler((math.pi / 2, 0, 0)).to_matrix().to_4x4())
+        # Rainbow arch rim framing the portal
+        if is_rainbow:
+            for bi, bhex in enumerate(band_cols):
+                br = r * 0.32 + bi * 0.075
+                for ai in range(7):
+                    ang = ((ai + 0.5) / 7.0) * math.pi
+                    ax = math.cos(ang) * br
+                    az = wall_z + wall_h * 0.64 + math.sin(ang) * br * 0.92
+                    bm_dot = bm_box(0.18, 0.14, 0.12, parse_color(bhex), bevel=0.02)
+                    paint_bmesh(bm_dot, parse_color(bhex), glow=True)
+                    emit(bm_dot, Matrix.Translation((ax, gh_y - 0.38, az)) @ Euler((0, -(ang - math.pi * 0.5), 0)).to_matrix().to_4x4())
         else:
-            emit(bm_box(r * 1.9, r * 1.9, h * 0.52, c1, bevel=0.08))
-            emit(bm_box(r * 1.1, r * 1.1, h * 0.76, c1, bevel=0.06), Matrix.Translation((0, 0, 0)))
-            emit(bm_cyl(r * 0.85, 0.06, h * 0.30, 6, c2, bevel=0.0), Matrix.Translation((0, 0, h * 0.74)))
-            for sx in (-r * 0.88, r * 0.88):
-                for sy in (-r * 0.88, r * 0.88):
-                    emit(bm_cyl(r * 0.36, r * 0.32, h * 0.64, 10, c1, bevel=0.03), Matrix.Translation((sx, sy, 0)))
-                    emit(bm_cyl(r * 0.46, 0.04, h * 0.26, 8, c2, bevel=0.0), Matrix.Translation((sx, sy, h * 0.62)))
+            emit(bm_box(r * 0.68, 0.18, 0.22, gold_col, bevel=0.03), Matrix.Translation((0, gh_y - 0.36, wall_z + wall_h * 0.86)))
+        # Gatehouse twin mini-turrets + pitched crest
+        emit(bm_cyl(r * 0.42, 0.05, h * 0.22, 6, gate_roof, bevel=0.0), Matrix.Translation((0, gh_y, wall_z + wall_h * 1.26)))
+
+        # 4. Central grand keep (2 stepped stories + warm glowing stained-glass windows + tall spire + pennant)
+        keep_z = wall_z + wall_h * 0.72
+        keep_w = r * 1.18
+        keep_h = h * 0.44
+        emit(bm_box(keep_w, keep_w, keep_h, wall_col, bevel=0.07), Matrix.Translation((0, 0.12 * r, keep_z)))
+        emit(bm_box(keep_w + 0.22, keep_w + 0.22, 0.28, trim_col, bevel=0.04), Matrix.Translation((0, 0.12 * r, keep_z + keep_h - 0.14)))
+        # Glowing arched windows on all 4 sides of the central keep
+        for wi, (wx, wy, wrot) in enumerate([
+            (0, 0.12 * r - keep_w * 0.5 - 0.03, 0.0),
+            (0, 0.12 * r + keep_w * 0.5 + 0.03, 0.0),
+            (-keep_w * 0.5 - 0.03, 0.12 * r, math.pi / 2),
+            (keep_w * 0.5 + 0.03, 0.12 * r, math.pi / 2),
+        ]):
+            wc = win_cols[wi % len(win_cols)]
+            for sx in (-keep_w * 0.24, keep_w * 0.24):
+                dx = sx * math.cos(wrot)
+                dy = sx * math.sin(wrot)
+                bm_w = bm_box(0.42, 0.12, 0.92, wc, bevel=0.02)
+                paint_bmesh(bm_w, wc, glow=True)
+                emit(bm_w, Matrix.Translation((wx + dx, wy + dy, keep_z + keep_h * 0.42)) @ Euler((0, 0, wrot)).to_matrix().to_4x4())
+        # Upper central belfry + tall conical spire + golden finial + pennant flag
+        belfry_z = keep_z + keep_h + 0.06
+        emit(bm_cyl(r * 0.56, r * 0.52, h * 0.16, 10, wall_col, bevel=0.03), Matrix.Translation((0, 0.12 * r, belfry_z)))
+        spire_z = belfry_z + h * 0.15
+        spire_h = h * 0.34
+        emit(bm_cyl(r * 0.72, 0.04, spire_h, 10, main_roof, bevel=0.0), Matrix.Translation((0, 0.12 * r, spire_z)))
+        emit(bm_cyl(0.05, 0.03, 1.05, 6, gold_col, bevel=0.0), Matrix.Translation((0, 0.12 * r, spire_z + spire_h - 0.08)))
+        emit(bm_box(0.85, 0.06, 0.42, parse_color("#ff6b8b") if is_rainbow else gold_col, bevel=0.01), Matrix.Translation((0.44, 0.12 * r, spire_z + spire_h + 0.62)))
+
+        # 5. Four corner cylindrical turrets with corbel balconies, individual colored roofs & flags
+        corners = [(-1, -1), (1, -1), (-1, 1), (1, 1)]
+        for idx, (cx_s, cy_s) in enumerate(corners):
+            tx = cx_s * r * 1.04
+            ty = cy_s * r * 1.04
+            th = h * (0.58 if cy_s < 0 else 0.64)
+            tr = r * 0.36
+            t_roof = turret_roofs[idx]
+            emit(bm_cyl(tr * 1.06, tr * 0.96, th, 12, wall_col, bevel=0.03), Matrix.Translation((tx, ty, wall_z)))
+            # Corbel balcony collar
+            emit(bm_cyl(tr * 1.20, tr * 1.26, 0.34, 12, trim_col, bevel=0.03), Matrix.Translation((tx, ty, wall_z + th - 0.16)))
+            # Glowing turret window facing outward
+            wc = win_cols[(idx + 1) % len(win_cols)]
+            bm_tw = bm_box(0.28, 0.14, 0.62, wc, bevel=0.02)
+            paint_bmesh(bm_tw, wc, glow=True)
+            emit(bm_tw, Matrix.Translation((tx + cx_s * tr * 0.75, ty + cy_s * tr * 0.75, wall_z + th * 0.60)) @ Euler((0, 0, math.atan2(cy_s, cx_s) + math.pi / 2)).to_matrix().to_4x4())
+            # Conical roof + finial + mini pennant
+            roof_z = wall_z + th + 0.14
+            roof_h = h * 0.26
+            emit(bm_cyl(tr * 1.42, 0.04, roof_h, 12, t_roof, bevel=0.0), Matrix.Translation((tx, ty, roof_z)))
+            emit(bm_cyl(0.04, 0.02, 0.72, 6, gold_col, bevel=0.0), Matrix.Translation((tx, ty, roof_z + roof_h - 0.05)))
+            emit(bm_box(0.56, 0.05, 0.28, t_roof, bevel=0.01), Matrix.Translation((tx + 0.28, ty, roof_z + roof_h + 0.42)))
 
     elif ptype == "lantern":
         h = float(part.get("h", 2.2))
@@ -402,19 +511,37 @@ def build_part_bmesh(part: dict, bm_acc: bmesh.types.BMesh):
         h = float(part.get("h", 11.0))
         thick = float(part.get("thick", 0.46))
         bands = ["#ff5b7f", "#ff9e4a", "#ffe666", "#5de8a5", "#5cd4ff", "#a57cff"]
-        segs = 22
+        segs = 28
+        tube_sides = 6
         for bi, bhex in enumerate(bands):
             bc = parse_color(bhex)
-            rad_off = (bi - (len(bands) - 1) * 0.5) * thick * 0.92
+            rad_off = (bi - (len(bands) - 1) * 0.5) * thick * 0.96
+            rx = span * 0.5 + rad_off
+            rz = h + rad_off
+            tr = thick * 0.48
+            bm = bmesh.new()
+            rings = []
+            for i in range(segs + 1):
+                tm = (i / segs) * math.pi
+                cx = -math.cos(tm) * rx
+                cz = math.sin(tm) * rz
+                # Unit normal pointing radially outward in X-Z plane
+                nx = -math.cos(tm)
+                nz = math.sin(tm)
+                ring = []
+                for j in range(tube_sides):
+                    va = (j / tube_sides) * math.tau
+                    ca, sa = math.cos(va) * tr, math.sin(va) * tr
+                    ring.append(bm.verts.new((cx + nx * ca, sa, cz + nz * ca)))
+                rings.append(ring)
             for i in range(segs):
-                tm = ((i + 0.5) / segs) * math.pi
-                x = -math.cos(tm) * (span * 0.5 + rad_off)
-                z = math.sin(tm) * (h + rad_off)
-                ang = math.atan2(math.cos(tm) * h, math.sin(tm) * span * 0.5)
-                seg_l = (math.pi * span * 0.52) / segs * 1.12
-                bm = bm_box(seg_l, thick * 1.1, thick * 0.85, bc, bevel=0.04)
-                paint_bmesh(bm, bc, glow=True)
-                emit(bm, Matrix.Translation((x, 0, z)) @ Euler((0, -ang, 0)).to_matrix().to_4x4())
+                for j in range(tube_sides):
+                    jn = (j + 1) % tube_sides
+                    bm.faces.new((rings[i][j], rings[i + 1][j], rings[i + 1][jn], rings[i][jn]))
+            bm.faces.new(list(reversed(rings[0])))
+            bm.faces.new(rings[-1])
+            paint_bmesh(bm, bc, glow=True)
+            emit(bm)
 
     elif ptype == "statue":
         h = float(part.get("h", 5.0))

@@ -50,8 +50,8 @@ interface Sheet {
   done: boolean;
 }
 
-const BAKE_PX = 512;
-const BAKE_ROWS = 48;
+const BAKE_PX = 1024;
+const BAKE_ROWS = 64;
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -117,9 +117,13 @@ export function WorldMap({
     if (gesture.current || pinch.current) return;
 
     const v = viewRef.current;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const scale = pxPerBu(w, h, v.zoom);
-    // baseMap (512px) already looks crisp at normal zoom; only bake zoomed-in detail sheets
-    if (scale <= 2.35 && propsRef.current.baseMap) return;
+    const bMap = propsRef.current.baseMap;
+    const bSpan = (bMap as (HTMLCanvasElement & { worldSpan?: number }) | null)?.worldSpan ?? propsRef.current.baseSpan ?? 380;
+    const basePxPerBu = bMap ? bMap.width / Math.max(1, bSpan) : 0;
+    // Trigger a crisp viewport-focused detail bake whenever display resolution exceeds baseMap native density
+    if (bMap && scale * dpr <= basePxPerBu * 1.08) return;
     const vw = w / scale;
     const vh = h / scale;
     const need = Math.max(vw, vh);
@@ -130,7 +134,7 @@ export function WorldMap({
       cur.span >= vh &&
       Math.abs(cur.cx - v.cx) <= (cur.span - vw) / 2 &&
       Math.abs(cur.cz - v.cz) <= (cur.span - vh) / 2;
-    if (covers && cur!.span <= need * 2.15) return;
+    if (covers && cur!.span <= need * 1.9) return;
 
     window.clearTimeout(bakeTimer.current);
     bakeTimer.current = window.setTimeout(() => {
@@ -248,9 +252,12 @@ export function WorldMap({
       const wrap = wrapRef.current;
       const { w, h } = sizeRef.current;
       if (canvas && w > 0 && h > 0) {
-        if (canvas.width !== w || canvas.height !== h) {
-          canvas.width = w;
-          canvas.height = h;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const bw = Math.round(w * dpr);
+        const bh = Math.round(h * dpr);
+        if (canvas.width !== bw || canvas.height !== bh) {
+          canvas.width = bw;
+          canvas.height = bh;
           ctxRef.current = canvas.getContext('2d', { alpha: false });
         }
         const ctx = ctxRef.current ?? (ctxRef.current = canvas.getContext('2d', { alpha: false }));
@@ -258,6 +265,7 @@ export function WorldMap({
           raf = requestAnimationFrame(render);
           return;
         }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
         const { baseMap: bMap, baseSpan: bSp, fog: fg, fogSpan: fSp, fogVersion: fVer, px: playerX, pz: playerZ, yaw: playerYaw, grid: grd } = propsRef.current;
         const v = viewRef.current;
@@ -294,24 +302,22 @@ export function WorldMap({
 
         // 1. Pre-baked world terrain blit (+ zoomed detail sheet if baked)
         ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'low';
+        ctx.imageSmoothingQuality = 'high';
         if (bMap) {
           const span = (bMap as HTMLCanvasElement & { worldSpan?: number }).worldSpan ?? bSp ?? fSp;
           const half = span * 0.5;
           ctx.drawImage(bMap, toX(-half), toY(-half), span * scale, span * scale);
         }
-        if (scale > 2.2) {
-          for (const sh of [baseRef.current, sheetRef.current]) {
-            if (!sh || !sh.done) continue;
-            const half = sh.span * 0.5;
-            ctx.drawImage(sh.canvas, toX(sh.cx - half), toY(sh.cz - half), sh.span * scale, sh.span * scale);
-          }
+        for (const sh of [baseRef.current, sheetRef.current]) {
+          if (!sh || !sh.done) continue;
+          const half = sh.span * 0.5;
+          ctx.drawImage(sh.canvas, toX(sh.cx - half), toY(sh.cz - half), sh.span * scale, sh.span * scale);
         }
 
         // 2. Full-viewport natural cloud-dissolve fog (GPU layered Perlin cloud dissolve — zero cutout hole!)
         if (fg) {
           const fSpan = (fg as HTMLCanvasElement & { worldSpan?: number }).worldSpan ?? fSp;
-          const layer = paintWorldCloudFog(fg, fVer, fSpan, w, h, v.cx, v.cz, scale, tSec);
+          const layer = paintWorldCloudFog(fg, fVer, fSpan, bw, bh, v.cx, v.cz, scale * dpr, tSec);
           ctx.drawImage(layer, 0, 0, w, h);
         }
 

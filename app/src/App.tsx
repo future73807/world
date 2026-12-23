@@ -446,6 +446,21 @@ export default function App() {
       setPendingTile(null);
       setMode('playing');
 
+      if (!aiStatus?.configured) {
+        showToast('请先配置 AI 模型后再开拓海域', {
+          label: '去配置模型',
+          onClick: () => {
+            setToast(null);
+            setAiModalOpen(true);
+          },
+        });
+        return;
+      }
+      if (!aiStatus?.blender?.realBlender) {
+        showToast('内置 Blender 尚未就绪，请等待后台安装完成后再开拓');
+        return;
+      }
+
       if (!explicitTile && !g.canWish) {
         showToast('请面向任意开阔海域，或在海图点击海域开拓');
         return;
@@ -483,7 +498,7 @@ export default function App() {
       }
       setFogVersion((v) => v + 1);
     },
-    [pendingTile, showToast],
+    [aiStatus, pendingTile, showToast],
   );
 
   const handleMapCreateAt = useCallback(
@@ -536,8 +551,6 @@ export default function App() {
     const paused = g.toggleDayPause();
     setPose((p) => ({ ...p, dayPaused: paused }));
   }, []);
-
-  const aiReady = !!aiStatus?.configured;
 
   return (
     <div className={`stage ${settled ? '' : 'settling'}`}>
@@ -645,11 +658,6 @@ export default function App() {
           onClose={() => setMode('playing')}
           onResetWorld={() => void handleResetWorld()}
           onOpenModels={() => setAiModalOpen(true)}
-          aiStatus={aiStatus}
-          onStatusUpdated={(s) => {
-            setAiStatus(s);
-            setAiChecked(true);
-          }}
           resetting={resetState.active}
           dayTime={pose.dayTime}
           dayClock={pose.dayClock}
@@ -672,9 +680,14 @@ export default function App() {
 
       {mode === 'generate' && (
         <GeneratePanel
-          aiReady={aiReady}
+          aiStatus={aiStatus}
           aiChecked={aiChecked}
           targetTile={pendingTile}
+          onOpenModels={() => setAiModalOpen(true)}
+          onStatusUpdated={(s) => {
+            setAiStatus(s);
+            setAiChecked(true);
+          }}
           onGenerate={(wish) => void handleGenerate(wish)}
           onClose={() => {
             setPendingTile(null);

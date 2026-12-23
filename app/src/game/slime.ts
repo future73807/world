@@ -616,7 +616,7 @@ export class Slime {
       if (groundDelta && t < 0.18 && groundBlend > 0.001) {
         const wx = px + bx * cosY + bz * sinY;
         const wz = pz - bx * sinY + bz * cosY;
-        const delta = THREE.MathUtils.clamp(groundDelta(wx, wz), -0.85, 0.85);
+        const delta = THREE.MathUtils.clamp(groundDelta(wx, wz), -0.16, 0.16);
         arr[i + 1] += delta * (1 - t / 0.18) * groundBlend;
       }
       // jelly wobble: travelling ripple up the body while moving
